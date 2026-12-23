@@ -4,7 +4,10 @@ import { alertRoutes } from "../alerts/routes.ts";
 import type { Database } from "../database/database.ts";
 import { historyRoutes } from "../history/routes.ts";
 import { indexerRoutes } from "../indexer/routes.ts";
+import { nameRoutes } from "../names/routes.ts";
 import { RateLimiter } from "../rate-limit.ts";
+import type { RelayNetwork } from "../relay/network.ts";
+import type { PolicyOptions } from "../relay/policy.ts";
 import { HttpError } from "./errors.ts";
 import { limitRequests } from "./requests.ts";
 
@@ -12,7 +15,8 @@ import { limitRequests } from "./requests.ts";
 const REQUESTS_PER_IP = 600;
 
 interface ApiOptions {
-  contractId: string;
+  policy: PolicyOptions;
+  network: RelayNetwork;
   database?: Database;
   push?: PushSender;
 }
@@ -27,7 +31,7 @@ const noDatabase: Database = {
 /** Every route that needs the database. */
 export function apiRoutes(
   app: FastifyInstance,
-  { contractId, database = noDatabase, push }: ApiOptions,
+  { policy, network, database = noDatabase, push }: ApiOptions,
   done: () => void,
 ) {
   const perIp = new RateLimiter(REQUESTS_PER_IP);
@@ -46,7 +50,7 @@ export function apiRoutes(
     limitRequests(perIp, request.ip, reply);
     // No row means that the database is not ready, or holds another contract.
     const ready = await database.query("SELECT 1 FROM indexer WHERE contract_id = $1", [
-      contractId,
+      policy.contractId,
     ]);
     if (ready.length === 0) throw new Error("the database is not ready");
   });
@@ -54,6 +58,7 @@ export function apiRoutes(
   app.register(indexerRoutes, { database });
   app.register(historyRoutes, { database });
   app.register(alertRoutes, { database, push });
+  app.register(nameRoutes, { database, network, policy });
   done();
 }
 

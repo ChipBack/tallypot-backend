@@ -55,7 +55,7 @@ export function buildApp({
         })
       : undefined);
 
-  app.register(apiRoutes, { contractId, database, push });
+  app.register(apiRoutes, { policy: config, network, database, push });
   if (database) {
     const source = services.source ?? connectEvents(config.rpcUrl, contractId);
     app.register(backgroundJobs, {

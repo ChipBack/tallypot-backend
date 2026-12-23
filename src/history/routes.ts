@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { addressSchema, checkAddress, idSchema } from "../api/requests.ts";
+import { addressSchema, checkAddress, idParams } from "../api/requests.ts";
 import type { Database } from "../database/database.ts";
 import type { EventType } from "../indexer/events.ts";
 
@@ -23,11 +23,11 @@ const pageSchema = {
   },
 };
 
-const params = (name: string, schema: object) => ({
+const addressParams = {
   type: "object",
-  required: [name],
-  properties: { [name]: schema },
-});
+  required: ["address"],
+  properties: { address: addressSchema },
+};
 
 export function historyRoutes(
   app: FastifyInstance,
@@ -36,7 +36,7 @@ export function historyRoutes(
 ) {
   app.get<{ Params: { address: string } }>(
     "/wallets/:address/groups",
-    { schema: { params: params("address", addressSchema) } },
+    { schema: { params: addressParams } },
     ({ params: { address } }) => {
       checkAddress(address);
       return database.query(
@@ -49,7 +49,7 @@ export function historyRoutes(
 
   app.get<{ Params: { id: number }; Querystring: { limit: number; before?: string } }>(
     "/groups/:id/history",
-    { schema: { params: params("id", idSchema), querystring: pageSchema } },
+    { schema: { params: idParams, querystring: pageSchema } },
     ({ params: { id }, query: { limit, before } }) =>
       database.query(
         `SELECT events.id, events.type,
@@ -69,7 +69,7 @@ export function historyRoutes(
 
   app.get<{ Params: { id: number } }>(
     "/collections/:id/payouts",
-    { schema: { params: params("id", idSchema) } },
+    { schema: { params: idParams } },
     ({ params: { id } }) =>
       database.query(
         `SELECT id AS "payoutId", status, payee, amount::text, note,

@@ -5,6 +5,11 @@ import { HttpError } from "./errors.ts";
 
 export const addressSchema = { type: "string", minLength: 56, maxLength: 56 };
 export const idSchema = { type: "integer", minimum: 0, maximum: 2 ** 32 - 1 };
+export const idParams = {
+  type: "object",
+  required: ["id"],
+  properties: { id: idSchema },
+};
 
 export function checkAddress(address: string): void {
   if (!StrKey.isValidEd25519PublicKey(address) && !StrKey.isValidContract(address)) {
