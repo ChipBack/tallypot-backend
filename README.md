@@ -1,8 +1,9 @@
 # ChipBack backend
 
 The backend for [ChipBack](https://github.com/ChipBack): all-or-nothing group
-collections on Stellar. It pays members' network fees, serves history and alerts
-members' phones when a payout is approved. It never holds members' money or keys.
+collections on Stellar. It pays members' network fees, serves history, alerts
+members' phones when a payout is approved, and sends refunds when a collection misses
+its target. It never holds members' money or keys.
 
 > In development. Testnet only, with test money.
 
@@ -160,6 +161,21 @@ self.addEventListener("notificationclick", (event) => {
 ```
 
 On an iPhone this works only after the user adds the web app to their home screen.
+
+## Automatic refunds
+
+Every minute, the app looks for collections that passed their deadline without reaching
+their target, and sends `refund` for everyone who paid. The contract sends the money only
+to the person who paid it, so this needs no signature. The app's fee relay pays the fee.
+
+- It asks the contract for the status before sending, because our own records can be behind
+- A refund that fails does not stop the others. It is tried again after 1 minute, then 2, 4,
+  8 and every 10
+- Running twice is safe. The contract refuses a second refund, and that counts as done
+- Only collections in XLM, because another token's code could run up our fees
+- It needs `DATABASE_URL` and `RELAYER_API_KEY`. The logs say so if the key is missing
+
+If the app is down, anyone can still press **Refund** in the web app.
 
 ## Running it on Render
 
