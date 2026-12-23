@@ -1,8 +1,8 @@
 # ChipBack backend
 
 The backend for [ChipBack](https://github.com/ChipBack): all-or-nothing group
-collections on Stellar. It pays members' network fees, serves history and sends
-automatic refunds. It never holds members' money or keys.
+collections on Stellar. It pays members' network fees, serves history and alerts
+members' phones when a payout is approved. It never holds members' money or keys.
 
 > In development. Testnet only, with test money.
 
@@ -25,7 +25,15 @@ Check that it is up: `curl http://localhost:3001/health` returns `{"ok":true}`.
 
 The relay needs a free testnet key. Open
 <https://channels.openzeppelin.com/testnet/gen> to get one and put it in `.env` as
-`RELAYER_API_KEY`. Never commit it. `DATABASE_URL` can stay blank for now.
+`RELAYER_API_KEY`. Never commit it.
+
+That is enough for the relay. The other routes answer 503 until you also set:
+
+- `DATABASE_URL`: an empty Postgres database, version 14 or later. The tables are made at
+  start
+- `VAPID_PRIVATE_KEY`: signs the phone alerts. Make one with
+  `pnpm exec web-push generate-vapid-keys` and use only the private key. Keep it for good:
+  a new key silences every phone that already subscribed
 
 To run the compiled version, use `pnpm build` and then `pnpm start`.
 
@@ -52,7 +60,138 @@ The counts are kept in memory, so run one copy of the app.
 | Sent | `{ "success": true, "data": { "transactionId", "hash", "status" } }` |
 | Refused | `{ "success": false, "error": "...", "data": { "code" } }` |
 
-`render.yaml` has the settings for hosting on Render. On any other host, set `WEB_ORIGIN` to the web app's address and `TRUSTED_PROXIES` to
+## History
+
+The indexer reads the contract's events every 5 seconds. The contract stays the source of
+truth for money; this only makes lists quick to load. Times are ISO 8601 and amounts are
+strings in the token's smallest unit.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /wallets/:address/groups` | `[{ groupId, role }]` |
+| `GET /groups/:id/history` | `[{ id, type, collectionId, payoutId, address, amount, at, txHash }]` |
+| `GET /collections/:id/payouts` | `[{ payoutId, status, payee, amount, note, requestedBy, requestedAt, approvedBy, payableAt, expiresAt }]` |
+| `GET /status` | `{ syncedAt, secondsBehind }`, both `null` until the first sync ends |
+
+- `role` is `officer` or `member`. Someone who is both gets two entries for that group.
+- History is newest first, 50 at a time. `?limit=` takes 1 to 100, and `?before=` takes the
+  `id` of the last item you have, to get the next page.
+- `type` is the contract's event name: `paid`, `refunded`, `chipped_back`,
+  `payout_requested`, `payout_approved`, `payout_executed`, `payout_failed` or
+  `payout_cancelled`.
+- `address` is whoever the money comes from or goes to: the member, or the payee of a payout.
+- `payoutId`, `approvedBy` and `payableAt` can be `null`. `status` is `pending`, `approved`,
+  `executed`, `failed` or `cancelled`. As in the contract, an expired payout keeps its
+  status, so compare `expiresAt` with the time.
+- Officers write `note`. Show it as plain text.
+- Errors look like `{ statusCode, code, error, message }`.
+
+Testnet's RPC keeps events for 7 days. A new database starts from there, or from
+`START_LEDGER`, so older groups are missing from it. The same happens if the app is off for
+longer than that; it then logs "History has a gap". So keep the database. It
+belongs to one `CONTRACT_ID`: after deploying a new contract, use a new, empty database.
+
+## Phone alerts
+
+Everyone who has paid into a collection and has not left gets an alert when a payout is
+approved, when a quarter of the wait is left, and when it was paid, failed or was cancelled.
+
+| Endpoint | Does |
+|---|---|
+| `GET /notifications/key` | Returns `{ publicKey }`, for the browser to subscribe with |
+| `POST /notifications/subscribe` | Takes `{ address, subscription }`, adds a device, answers 204 |
+| `POST /notifications/unsubscribe` | Takes `{ subscription }`, removes that device, answers 204 |
+
+Subscribing needs no signature, because everything in an alert is already public on Stellar.
+The limit is 10 devices for each address, and then `subscribe` answers 409. A device is
+never dropped to make room, since anyone could use that to silence someone. The cost is that
+someone could fill an address's list before its owner subscribes, so tell the user if you
+get a 409.
+
+An alert is never sent twice on purpose. If the app stops between sending one and saving
+that it did, it sends it again: a repeat is better than a member who was never told. Both
+copies have the same `tag`, so the phone shows one.
+
+### In the web app
+
+```ts
+const { publicKey } = await (await fetch(`${backendUrl}/notifications/key`)).json();
+const registration = await navigator.serviceWorker.register("/sw.js");
+const subscription = await registration.pushManager.subscribe({
+  userVisibleOnly: true,
+  applicationServerKey: publicKey,
+});
+await fetch(`${backendUrl}/notifications/subscribe`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ address, subscription }),
+});
+```
+
+What a phone receives:
+
+```json
+{
+  "title": "Payout approved",
+  "body": "Two officers approved 600 XLM to GABC...WXYZ. It can leave on Fri 25 Dec at 18:00 UTC. Tap to review or chip back. Officer's note: \"Hall rent\"",
+  "tag": "payout-7-approved",
+  "url": "/collections/3?payout=7",
+  "payoutId": 7,
+  "collectionId": 3,
+  "status": "approved",
+  "payee": "GABC...the full address",
+  "amount": "6000000000",
+  "payableAt": "2026-12-25T18:00:00.000Z"
+}
+```
+
+`public/sw.js`:
+
+```js
+self.addEventListener("push", (event) => {
+  const { title, body, tag, url } = event.data.json();
+  event.waitUntil(self.registration.showNotification(title, { body, tag, data: { url } }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(clients.openWindow(event.notification.data.url));
+});
+```
+
+On an iPhone this works only after the user adds the web app to their home screen.
+
+## Running it on Render
+
+`render.yaml` has the settings. In the dashboard, choose **New > Blueprint**, and Render
+asks for the secrets. The settings for history and alerts are:
+
+| Variable | Needed | What to put |
+|---|---|---|
+| `DATABASE_URL` | Yes, secret | The internal URL of a Postgres database, version 14 or later, that starts empty |
+| `VAPID_PRIVATE_KEY` | For alerts, secret | The private key from `pnpm exec web-push generate-vapid-keys` |
+| `VAPID_SUBJECT` | No | Where a push service can reach us. The web app's address by default |
+| `START_LEDGER` | No | The first ledger to read. As far back as the RPC goes by default |
+
+**The free plans are not enough:**
+
+- A free web service sleeps after 15 minutes without traffic. That stops alerts, so
+  members could miss their chance to chip back. Use a plan that is always on.
+- A free Postgres database expires after 30 days. History older than 7 days cannot be read
+  again, and every phone would have to subscribe again. Use a paid one, or any other
+  Postgres that is kept. The smallest is plenty.
+
+**On first start** the app makes its tables and reads the last 7 days of events, which
+takes under a minute. It sends no alerts for payouts approved before that moment, but does
+send their reminder and result if those are still to come. Later starts continue where the
+last one stopped.
+
+**To check that indexing works**, open `/status`. `secondsBehind` should stay under about
+20. If it is `null` or keeps growing, look in the logs for "Indexing failed". A 503 means
+that the database is missing, cannot be reached or belongs to another contract. `/health`
+stays `{"ok":true}` through all of this, because the relay still works.
+
+On any other host, also set `WEB_ORIGIN` to the web app's address and `TRUSTED_PROXIES` to
 the number of proxies the host puts in front of the app, often 1.
 
 ## Check your work
@@ -64,4 +203,5 @@ pnpm test
 pnpm build
 ```
 
-CI runs the same checks on every pull request.
+The tests run on a real Postgres engine inside the process, so they need no database. CI
+runs the same checks on every pull request.
