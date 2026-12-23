@@ -51,7 +51,7 @@ app.
 | Sent | `{ "success": true, "data": { "transactionId", "hash", "status" } }` |
 | Refused | `{ "success": false, "error": "...", "data": { "code" } }` |
 
-When deploying, set `WEB_ORIGIN` to the web app's address and `TRUSTED_PROXIES` to
+`render.yaml` has the settings for hosting on Render. On any other host, set `WEB_ORIGIN` to the web app's address and `TRUSTED_PROXIES` to
 the number of proxies the host puts in front of the app, often 1.
 
 ## Check your work
