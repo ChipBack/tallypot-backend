@@ -69,6 +69,9 @@ const pay = (wallet = WALLET) => {
   return invoke(args, [sign(wallet, contractFn(args))]);
 };
 
+const executePayout = (id: number) =>
+  invoke(call(TALLYPOT, "execute_payout", [xdr.ScVal.scvU32(id)]), []);
+
 const transfer = (from: string, contract = XLM) =>
   call(contract, "transfer", [address(from), address(OTHER_WALLET), xdr.ScVal.scvVoid()]);
 
@@ -112,10 +115,13 @@ function setup(env: Record<string, string> = {}) {
 
 describe("sponsored calls", () => {
   const refund = call(TALLYPOT, "refund", [xdr.ScVal.scvU32(0), address(WALLET)]);
+  const chipBack = call(TALLYPOT, "chip_back", [address(WALLET), xdr.ScVal.scvU32(0)]);
 
   test.each([
     ["a payment", pay()],
     ["a refund, which nobody signs", invoke(refund, [])],
+    ["a signed chip back", invoke(chipBack)],
+    ["paying an approved payout, which nobody signs", executePayout(0)],
     ["an XLM transfer from the signer", invoke(transfer(WALLET))],
     ["a new wallet", createWallet()],
   ])("accepts %s", async (_, payload) => {
@@ -150,6 +156,15 @@ describe("refused calls", () => {
       invoke(transfer(WALLET), [sign(WALLET, contractFn(transfer(WALLET)), [nested])]),
     ],
     ["a payment nobody signed", invoke(paid, [])],
+    ["a chip back nobody signed", invoke(call(TALLYPOT, "chip_back", [address(WALLET)]), [])],
+    [
+      "a payout with a signature attached",
+      invoke(call(TALLYPOT, "execute_payout", [xdr.ScVal.scvU32(0)])),
+    ],
+    [
+      "a payout without a payout number",
+      invoke(call(TALLYPOT, "execute_payout", [address(WALLET)]), []),
+    ],
     ["a signature for another call", invoke(paid, [sign(WALLET, contractFn(otherPayment))])],
     [
       "two signatures",
@@ -248,7 +263,7 @@ describe("before paying", () => {
 describe("request limits", () => {
   test("limits each IP address", async () => {
     const { post } = setup();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 200; i++) {
       expect((await post({})).statusCode).toBe(400);
     }
 
@@ -271,7 +286,7 @@ describe("request limits", () => {
         payload: {},
         headers: { "x-forwarded-for": forwardedFor },
       });
-    for (let i = 0; i < 20; i++) await from("203.0.113.1");
+    for (let i = 0; i < 200; i++) await from("203.0.113.1");
 
     expect((await from("203.0.113.2")).statusCode).toBe(status);
     // Only the last address was added by the proxy. The rest can be faked.
@@ -286,6 +301,16 @@ describe("request limits", () => {
 
     expect((await post(pay(), "203.0.113.100")).statusCode).toBe(429);
     expect((await post(pay(OTHER_WALLET), "203.0.113.100")).statusCode).toBe(200);
+  });
+
+  test("limits each payout, whatever the IP address", async () => {
+    const { post } = setup();
+    for (let i = 0; i < 10; i++) {
+      expect((await post(executePayout(1), `203.0.113.${i}`)).statusCode).toBe(200);
+    }
+
+    expect((await post(executePayout(1), "203.0.113.100")).statusCode).toBe(429);
+    expect((await post(executePayout(2), "203.0.113.100")).statusCode).toBe(200);
   });
 
   test("a bad signature does not use up a wallet's limit", async () => {

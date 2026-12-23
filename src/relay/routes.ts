@@ -5,8 +5,10 @@ import type { RelayNetwork } from "./network.ts";
 import { checkCall } from "./policy.ts";
 import { RateLimiter } from "./rate-limit.ts";
 
-const REQUESTS_PER_IP = 20;
-const REQUESTS_PER_ADDRESS = 10;
+/** High, because a whole group on the same Wi-Fi shares one address. */
+const REQUESTS_PER_IP = 200;
+/** For each wallet, and for each payout being paid. */
+const REQUESTS_PER_KEY = 10;
 const MAX_BODY_BYTES = 64 * 1024;
 
 const bodySchema = {
@@ -24,7 +26,7 @@ export function relayRoutes(
   done: () => void,
 ) {
   const perIp = new RateLimiter(REQUESTS_PER_IP);
-  const perAddress = new RateLimiter(REQUESTS_PER_ADDRESS);
+  const perKey = new RateLimiter(REQUESTS_PER_KEY);
 
   // The response format is the one Smart Account Kit expects.
   app.setErrorHandler<Error & { statusCode?: number }>((error, request, reply) => {
@@ -71,7 +73,7 @@ export function relayRoutes(
       }
       // Counted only once the signature is known to be good, so nobody can use
       // up someone else's limit.
-      if (call.address) limit(perAddress, call.address, reply);
+      if (call.limitKey) limit(perKey, call.limitKey, reply);
 
       return { success: true, data: await network.submit(func, auth) };
     },

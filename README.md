@@ -1,15 +1,15 @@
-# tallypot-backend
+# ChipBack backend
 
-The backend for [Tallypot](https://github.com/tallypot): all-or-nothing group
+The backend for [ChipBack](https://github.com/ChipBack): all-or-nothing group
 collections on Stellar. It pays members' network fees, serves history and sends
 automatic refunds. It never holds members' money or keys.
 
 > In development. Testnet only, with test money.
 
 Plan:
-[ARCHITECTURE.md](https://github.com/tallypot/tallypot-docs/blob/main/ARCHITECTURE.md).
+[ARCHITECTURE.md](https://github.com/ChipBack/tallypot-docs/blob/main/ARCHITECTURE.md).
 Contract:
-[tallypot-contracts](https://github.com/tallypot/tallypot-contracts).
+[tallypot-contracts](https://github.com/ChipBack/tallypot-contracts).
 
 ## Run it locally
 
@@ -37,14 +37,15 @@ sends `{ func, auth }` by itself.
 
 It pays only for:
 
-- the Tallypot contract's own functions
+- the ChipBack contract's own functions. All need the caller's signature except
+  `refund` and `execute_payout`, which anyone can call
 - `transfer` of native XLM, signed by the sender
 - creating a wallet with the code in `ACCOUNT_WASM_HASH`
 
 Each call is simulated first, so a bad signature or a call over `MAX_RESOURCE_FEE`
-is refused before anything is paid. Every minute it accepts 20 requests per IP
-address and 10 per wallet. The counts are kept in memory, so run one copy of the
-app.
+is refused before anything is paid. Every minute it accepts 200 requests per IP
+address, because people on the same Wi-Fi share one, and 10 per wallet or payout.
+The counts are kept in memory, so run one copy of the app.
 
 | Result | Response |
 |---|---|

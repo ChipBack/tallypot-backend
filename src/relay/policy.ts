@@ -7,8 +7,10 @@ const TALLYPOT_FUNCTIONS = new Set([
   "open_collection",
   "pay",
   "refund",
+  "chip_back",
   "request_payout",
   "approve_payout",
+  "execute_payout",
   "cancel_payout",
   "propose_officer_change",
   "approve_officer_change",
@@ -28,8 +30,8 @@ export interface PolicyOptions {
 export interface ApprovedCall {
   func: xdr.HostFunction;
   auth: xdr.SorobanAuthorizationEntry[];
-  /** Whose request limit this counts against. Empty when creating a wallet. */
-  address?: string;
+  /** What to count this against: a wallet, or a payout. Empty when creating a wallet. */
+  limitKey?: string;
 }
 
 /** Decodes a submission and refuses anything we do not pay fees for. */
@@ -54,8 +56,8 @@ export function checkCall(
     return { func, auth };
   }
   if (func.type === "hostFunctionTypeInvokeContract") {
-    const address = checkInvocation(func.invokeContract, auth, options);
-    return { func, auth, address };
+    const limitKey = checkInvocation(func.invokeContract, auth, options);
+    return { func, auth, limitKey };
   }
   throw refused("Only contract calls and wallet creation are sponsored");
 }
@@ -93,6 +95,7 @@ function checkWalletCreation(
   }
 }
 
+/** Returns what the call counts against. */
 function checkInvocation(
   call: xdr.InvokeContractArgs,
   auth: xdr.SorobanAuthorizationEntry[],
@@ -108,6 +111,10 @@ function checkInvocation(
     if (name === "refund") {
       if (auth.length > 0) throw refused("refund takes no signature");
       return addressArgument(call, 1);
+    }
+    if (name === "execute_payout") {
+      if (auth.length > 0) throw refused("execute_payout takes no signature");
+      return `payout ${numberArgument(call, 0)}`;
     }
     return checkSignedCall(call, auth).signer;
   }
@@ -170,6 +177,14 @@ function addressArgument(call: xdr.InvokeContractArgs, index: number): string {
     throw refused("The call has the wrong arguments");
   }
   return addressOf(value.address);
+}
+
+function numberArgument(call: xdr.InvokeContractArgs, index: number): number {
+  const value = call.args[index];
+  if (value?.type !== "scvU32") {
+    throw refused("The call has the wrong arguments");
+  }
+  return value.u32;
 }
 
 function addressOf(address: xdr.ScAddress): string {
