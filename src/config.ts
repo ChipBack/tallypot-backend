@@ -1,3 +1,5 @@
+const MAX_U32 = 2 ** 32 - 1;
+
 export interface Config {
   port: number;
   networkPassphrase: string;
@@ -11,8 +13,14 @@ export interface Config {
   relayerApiKey: string;
   /** The most one sponsored call may cost, in stroops. */
   maxResourceFee: bigint;
-  // Empty until the features that need them are built.
+  /** Empty to run the relay alone. */
   databaseUrl: string;
+  /** The first ledger to index. 0 means as far back as the RPC goes. */
+  startLedger: number;
+  /** Signs the alerts sent to phones. Empty to send none. */
+  vapidPrivateKey: string;
+  /** Where a push service can reach us about the alerts we send. */
+  vapidSubject: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -46,6 +54,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ),
     ),
     databaseUrl: env.DATABASE_URL ?? "",
+    startLedger: parseWholeNumber(
+      "START_LEDGER",
+      env.START_LEDGER || "0",
+      0,
+      MAX_U32,
+    ),
+    vapidPrivateKey: env.VAPID_PRIVATE_KEY ?? "",
+    vapidSubject: env.VAPID_SUBJECT || "https://chipback.vercel.app",
   };
 }
 
