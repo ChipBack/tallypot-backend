@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import { RelayError } from "./errors.ts";
 import type { RelayNetwork } from "./network.ts";
 import { checkCall } from "./policy.ts";
-import { RateLimiter } from "./rate-limit.ts";
+import { RateLimiter } from "../rate-limit.ts";
 
 /** High, because a whole group on the same Wi-Fi shares one address. */
 const REQUESTS_PER_IP = 200;

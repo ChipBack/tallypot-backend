@@ -14,6 +14,10 @@ services:
         value: CDWAXCB5AY2OYSSHUQ2RS7NHB5HEPT3I2ENMFCZX3W6TAFANI2U5XF3B
       - key: TRUSTED_PROXIES
         value: "1"
-      # Render asks for this one. Never write it here.
+      # Render asks for these. Never write them here.
       - key: RELAYER_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: VAPID_PRIVATE_KEY
         sync: false
