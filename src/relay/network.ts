@@ -15,6 +15,8 @@ import { RelayError } from "./errors.ts";
 const SIMULATION_SOURCE =
   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
+const TIMEOUT_MS = 10_000;
+
 export interface Submitted {
   transactionId: string | null;
   hash: string | null;
@@ -27,6 +29,8 @@ export interface RelayNetwork {
     func: xdr.HostFunction,
     auth: xdr.SorobanAuthorizationEntry[],
   ): Promise<bigint>;
+  /** Runs a call that changes nothing and returns its result. */
+  read(func: xdr.HostFunction): Promise<xdr.ScVal>;
   submit(func: string, auth: string[]): Promise<Submitted>;
 }
 
@@ -38,31 +42,41 @@ export interface NetworkOptions {
 }
 
 export function connectNetwork(options: NetworkOptions): RelayNetwork {
-  const server = new rpc.Server(options.rpcUrl);
+  const server = new rpc.Server(options.rpcUrl, { timeout: TIMEOUT_MS });
   const channels = new ChannelsClient({
     baseUrl: options.relayerUrl,
     apiKey: options.relayerApiKey,
   });
 
+  async function run(func: xdr.HostFunction, auth: xdr.SorobanAuthorizationEntry[]) {
+    const transaction = new TransactionBuilder(
+      new Account(SIMULATION_SOURCE, "0"),
+      { fee: "100", networkPassphrase: options.networkPassphrase },
+    )
+      .addOperation(Operation.invokeHostFunction({ func, auth }))
+      .setTimeout(30)
+      .build();
+    // "enforce" checks the signatures given instead of assuming valid ones.
+    const result = await server.simulateTransaction(
+      transaction,
+      undefined,
+      "enforce",
+    );
+    if (!rpc.Api.isSimulationSuccess(result)) {
+      throw new RelayError(400, "SIMULATION_FAILED", result.error);
+    }
+    return result;
+  }
+
   return {
     async simulate(func, auth) {
-      const transaction = new TransactionBuilder(
-        new Account(SIMULATION_SOURCE, "0"),
-        { fee: "100", networkPassphrase: options.networkPassphrase },
-      )
-        .addOperation(Operation.invokeHostFunction({ func, auth }))
-        .setTimeout(30)
-        .build();
-      // "enforce" checks the signatures given instead of assuming valid ones.
-      const result = await server.simulateTransaction(
-        transaction,
-        undefined,
-        "enforce",
-      );
-      if (!rpc.Api.isSimulationSuccess(result)) {
-        throw new RelayError(400, "SIMULATION_FAILED", result.error);
-      }
-      return BigInt(result.minResourceFee);
+      return BigInt((await run(func, auth)).minResourceFee);
+    },
+
+    async read(func) {
+      const { result } = await run(func, []);
+      if (!result) throw new Error("The call returned nothing");
+      return result.retval;
     },
 
     async submit(func, auth) {

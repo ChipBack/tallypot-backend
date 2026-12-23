@@ -98,6 +98,7 @@ function createWallet({ wasmHash = WASM_HASH, deployer = KIT_DEPLOYER } = {}) {
 function setup(env: Record<string, string> = {}) {
   const network = {
     simulate: vi.fn<RelayNetwork["simulate"]>(async () => 100n),
+    read: vi.fn<RelayNetwork["read"]>(),
     submit: vi.fn<RelayNetwork["submit"]>(async () => SUBMITTED),
   };
   const config = loadConfig({
@@ -240,6 +241,7 @@ describe("before paying", () => {
     const lines: string[] = [];
     const network = {
       simulate: async () => 100n,
+      read: vi.fn<RelayNetwork["read"]>(),
       submit: async () => {
         throw Object.assign(new Error("timed out"), { headers: "Bearer test-key" });
       },

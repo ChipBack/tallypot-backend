@@ -38,7 +38,7 @@ export function buildApp({
   app.get("/health", () => ({ ok: true }));
   app.register(relayRoutes, { config, network });
 
-  const { contractId, networkPassphrase, startLedger } = config;
+  const { contractId, networkPassphrase, startLedger, maxResourceFee } = config;
   const database =
     services.database ??
     (config.databaseUrl
@@ -62,6 +62,9 @@ export function buildApp({
       database,
       source,
       push,
+      network,
+      canRefund: config.relayerApiKey !== "",
+      maxResourceFee,
       contractId,
       networkPassphrase,
       startLedger,
