@@ -16,6 +16,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@openzeppelin/relayer-plugin-channels": "^0.21.1",
+    "@stellar/stellar-sdk": "^17.5.0",
     "fastify": "^5.12.10"
   },
   "devDependencies": {
