@@ -31,7 +31,10 @@ let app = newApp();
 
 async function post(url: string, payload: object) {
   const response = await app.inject({ method: "POST", url, payload });
-  return { status: response.statusCode, body: response.json() };
+  return {
+    status: response.statusCode,
+    body: response.body ? response.json() : undefined,
+  };
 }
 
 async function getNames(code: string, group = 0) {
@@ -121,6 +124,58 @@ describe("who can get the code", () => {
     const { auth } = await prove(member);
     expect((await post("/groups/0/invite", { func, auth })).status).toBe(401);
     expect((await post("/groups/0/invite", { func, auth: [] })).status).toBe(401);
+  });
+});
+
+describe("fixing a leak or a name", () => {
+  const replace = async (signer = officer) =>
+    post("/groups/0/invite/replace", await prove(signer));
+  const remove = async (address: string, signer = officer) =>
+    post("/groups/0/names/remove", { ...(await prove(signer)), address });
+
+  test("a replaced code stops working, and the names stay", async () => {
+    const old = await invite();
+    await join(old, MEMBER_1, "Ada");
+    const { status, body } = await replace(otherOfficer);
+    expect(status).toBe(200);
+    expect(body.code).toMatch(/^[\w-]{22}$/);
+    expect(body.code).not.toBe(old);
+
+    expect((await getNames(old)).status).toBe(403);
+    expect((await join(old, MEMBER_2, "Ben")).status).toBe(403);
+    expect(await invite()).toBe(body.code);
+    expect((await getNames(body.code)).body).toEqual([{ address: MEMBER_1, name: "Ada" }]);
+  });
+
+  test("replacing a code before there is one makes one", async () => {
+    const { body } = await replace();
+    expect((await getNames(body.code)).body).toEqual([]);
+  });
+
+  test("a removed name can be entered again, and the others stay", async () => {
+    const code = await invite();
+    await join(code, MEMBER_1, "Rude");
+    await join(code, MEMBER_2, "Ben");
+    expect(await remove(MEMBER_1)).toEqual({ status: 204, body: undefined });
+    expect((await remove(MEMBER_1)).status).toBe(204);
+    expect((await getNames(code)).body).toEqual([{ address: MEMBER_2, name: "Ben" }]);
+    expect((await join(code, MEMBER_1, "Ada")).body.name).toBe("Ada");
+  });
+
+  test("only this group's officers can do either", async () => {
+    const code = await invite();
+    await join(code, MEMBER_1, "Ada");
+    expect((await replace(member)).body.code).toBe("NOT_OFFICER");
+    expect((await remove(MEMBER_1, member)).body.code).toBe("NOT_OFFICER");
+    network.simulate.mockRejectedValue(new RelayError(400, "SIMULATION_FAILED", "bad"));
+    expect((await replace()).status).toBe(401);
+    expect((await remove(MEMBER_1)).status).toBe(401);
+    expect((await getNames(code)).body).toHaveLength(1);
+  });
+
+  test("removing needs a real address", async () => {
+    expect((await remove("C".repeat(56))).body.code).toBe("BAD_ADDRESS");
+    expect((await post("/groups/0/names/remove", await prove(officer))).status).toBe(400);
   });
 });
 
