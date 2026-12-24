@@ -9,7 +9,7 @@ const TOPIC_FIELDS = new Set(["group_id", "collection_id", "payout_id", "member"
 const U32_FIELDS = new Set(["group_id", "collection_id", "payout_id"]);
 const TEXT_FIELDS = new Set(["title", "note"]);
 const TIME_FIELDS = new Set(["deadline", "notice", "paid_at", "payable_at", "expires_at"]);
-const AMOUNT_FIELDS = new Set(["amount", "target"]);
+const AMOUNT_FIELDS = new Set(["amount", "target", "balance"]);
 
 type DataOf<Type extends EventType> = Extract<ContractEvent, { type: Type }>["data"];
 

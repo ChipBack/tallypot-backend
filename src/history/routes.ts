@@ -8,6 +8,7 @@ const HISTORY_TYPES: EventType[] = [
   "paid",
   "refunded",
   "chipped_back",
+  "collection_closed",
   "payout_requested",
   "payout_approved",
   "payout_executed",
@@ -55,7 +56,8 @@ export function historyRoutes(
         `SELECT events.id, events.type,
            events.collection_id AS "collectionId", events.payout_id AS "payoutId",
            coalesce(events.data->>'member', payouts.payee) AS address,
-           coalesce(events.data->>'amount', payouts.amount::text) AS amount,
+           coalesce(events.data->>'amount', events.data->>'balance',
+             payouts.amount::text) AS amount,
            events.at, events.tx_hash AS "txHash"
          FROM events
          JOIN collections ON collections.id = events.collection_id

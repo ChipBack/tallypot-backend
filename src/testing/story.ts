@@ -52,12 +52,12 @@ export function requestPayout(
   chain: TestChain,
   id: number,
   at: Date,
-  note: string | Uint8Array = "Hall rent",
+  { note = "Hall rent", collectionId = 0 }: { note?: string | Uint8Array; collectionId?: number } = {},
 ): void {
   chain.emit(
     "payout_requested",
     {
-      collection_id: 0,
+      collection_id: collectionId,
       payout_id: id,
       requested_by: OFFICER_1,
       payee: PAYEE,
@@ -70,12 +70,17 @@ export function requestPayout(
 }
 
 /** The wait is one hour, so the reminder is due after 45 minutes. */
-export function approvePayout(chain: TestChain, id: number, at: Date): void {
+export function approvePayout(
+  chain: TestChain,
+  id: number,
+  at: Date,
+  collectionId = 0,
+): void {
   const payableAt = new Date(at.getTime() + 60 * MINUTE);
   chain.emit(
     "payout_approved",
     {
-      collection_id: 0,
+      collection_id: collectionId,
       payout_id: id,
       approved_by: OFFICER_2,
       payable_at: seconds(payableAt),

@@ -24,6 +24,7 @@ const NOW = new Date("2026-12-24T12:00:00Z");
 const config = loadConfig({ CONTRACT_ID: CONTRACT });
 const database = createTestDatabase();
 const chain = new TestChain();
+const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const app = buildApp({ config, database, source: chain, push: new TestPush() });
 
 const get = async (url: string) => {
@@ -33,7 +34,6 @@ const get = async (url: string) => {
 const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
 
 beforeAll(async () => {
-  const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   await migrate(database);
   await claimDatabase({ database, contractId: CONTRACT });
 
@@ -67,6 +67,35 @@ describe("GET /wallets/:address/groups", () => {
 });
 
 describe("GET /groups/:id/history", () => {
+  test("shows a collection that closed, with what is left for the others", async () => {
+    chain.emit("group_created", { group_id: 1, creator: OFFICER_1, token: PAYEE, officers: [] }, NOW);
+    chain.emit(
+      "collection_opened",
+      {
+        group_id: 1,
+        collection_id: 1,
+        title: "Kit",
+        amount: "1",
+        target: "1",
+        deadline: "1",
+        notice: "1",
+      },
+      NOW,
+    );
+    chain.emit("collection_closed", { collection_id: 1, balance: "40" }, NOW);
+    await catchUp({ database, source: chain, contractId: CONTRACT, startLedger: 0, log });
+
+    expect((await get("/groups/1/history")).body).toEqual([
+      expect.objectContaining({
+        type: "collection_closed",
+        collectionId: 1,
+        payoutId: null,
+        address: null,
+        amount: "40",
+      }),
+    ]);
+  });
+
   test("is newest first, with amounts as strings", async () => {
     const { body } = await get("/groups/0/history");
     expect(body.map(({ type }: { type: string }) => type)).toEqual([

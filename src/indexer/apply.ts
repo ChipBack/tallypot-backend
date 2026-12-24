@@ -1,4 +1,4 @@
-import { planApprovalAlerts, planResultAlert } from "../alerts/plan.ts";
+import { planApprovalAlerts, planClosedAlert, planResultAlert } from "../alerts/plan.ts";
 import type { Queryable } from "../database/database.ts";
 import type { ContractEvent } from "./events.ts";
 
@@ -82,6 +82,13 @@ async function apply(
         [data.collection_id, data.member],
       );
       return;
+
+    case "collection_closed":
+      await tx.query("UPDATE collections SET closed_at = $2 WHERE id = $1", [
+        data.collection_id,
+        at,
+      ]);
+      return planClosedAlert(tx, data.collection_id, at);
 
     case "payout_requested":
       await tx.query(

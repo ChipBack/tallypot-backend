@@ -160,6 +160,63 @@ describe("what is sent, and when", () => {
   });
 });
 
+describe("a collection that closes", () => {
+  const CLOSED = "payout-0-closed";
+  const close = (minutes: number) => {
+    chipBack(MEMBER_1, minutes);
+    chain.emit("collection_closed", { collection_id: 0, balance: "50000000" }, at(minutes));
+  };
+  const refund = (minutes: number) =>
+    chain.emit("refunded", { collection_id: 0, member: MEMBER_2, amount: "50000000" }, at(minutes));
+
+  beforeEach(async () => {
+    approvePayout(chain, 0, at(10));
+    await runAt(10);
+    push.sent.length = 0;
+  });
+
+  test("tells everyone still in, once, and says nothing more about the payout", async () => {
+    close(20);
+    await runAt(20);
+    expect(push.sent.map(({ endpoint }) => endpoint)).toEqual([phone2.endpoint]);
+    expect(push.sent[0]?.payload).toMatchObject({
+      tag: CLOSED,
+      body: '"Kit" is closed. Someone chipped back, so everyone is getting their share back.',
+    });
+
+    await database.query("UPDATE indexer SET cursor = NULL");
+    await runAt(55); // When the reminder would be due.
+    finish("payout_failed", 71);
+    await runAt(71);
+    expect(push.tags).toEqual([CLOSED]);
+  });
+
+  test("still tells someone whose refund came first", async () => {
+    close(20);
+    refund(20);
+    await runAt(20);
+    expect(push.tags).toEqual([CLOSED]);
+    expect(push.sent[0]?.endpoint).toBe(phone2.endpoint);
+  });
+
+  test("keeps trying a phone that failed, after its owner was refunded", async () => {
+    push.results.set(phone2.endpoint, "retry");
+    close(20);
+    await runAt(20);
+    push.results.clear();
+    refund(21);
+    await runAt(21);
+    expect(push.tags).toEqual([CLOSED]);
+  });
+
+  test("a payout that failed without closing it still sends its result", async () => {
+    chipBack(MEMBER_1, 20);
+    finish("payout_failed", 71);
+    await runAt(71);
+    expect(push.tags).toEqual([RESULT]);
+  });
+});
+
 describe("the first sync and outages", () => {
   test("events from before the first sync send nothing, but a coming reminder does", async () => {
     approvePayout(chain, 0, at(-30));

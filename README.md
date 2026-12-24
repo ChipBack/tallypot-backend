@@ -3,7 +3,7 @@
 The backend for [ChipBack](https://github.com/ChipBack): all-or-nothing group
 collections on Stellar. It pays members' network fees, serves history, alerts
 members' phones when a payout is approved, and sends refunds when a collection misses
-its target. It never holds members' money or keys.
+its target or closes. It never holds members' money or keys.
 
 > In development. Testnet only, with test money.
 
@@ -78,9 +78,10 @@ strings in the token's smallest unit.
 - History is newest first, 50 at a time. `?limit=` takes 1 to 100, and `?before=` takes the
   `id` of the last item you have, to get the next page.
 - `type` is the contract's event name: `paid`, `refunded`, `chipped_back`,
-  `payout_requested`, `payout_approved`, `payout_executed`, `payout_failed` or
-  `payout_cancelled`.
+  `collection_closed`, `payout_requested`, `payout_approved`, `payout_executed`,
+  `payout_failed` or `payout_cancelled`.
 - `address` is whoever the money comes from or goes to: the member, or the payee of a payout.
+  It is `null` for `collection_closed`, whose `amount` is what was left for the others.
 - `payoutId`, `approvedBy` and `payableAt` can be `null`. `status` is `pending`, `approved`,
   `executed`, `failed` or `cancelled`. As in the contract, an expired payout keeps its
   status, so compare `expiresAt` with the time.
@@ -126,6 +127,10 @@ names in testing.
 
 Everyone who has paid into a collection and has not left gets an alert when a payout is
 approved, when a quarter of the wait is left, and when it was paid, failed or was cancelled.
+
+If someone chips back and the collection closes, everyone else gets one alert that says so,
+even if their refund came first. Alerts about a payout that was still waiting then stop.
+That alert's `tag` ends in `-closed`, and its payout fields are about that payout.
 
 | Endpoint | Does |
 |---|---|
@@ -195,13 +200,15 @@ On an iPhone this works only after the user adds the web app to their home scree
 ## Automatic refunds
 
 Every minute, the app looks for collections that passed their deadline without reaching
-their target, and sends `refund` for everyone who paid. The contract sends the money only
-to the person who paid it, so this needs no signature. The app's fee relay pays the fee.
+their target, or that closed because someone chipped back. It sends `refund` for everyone
+who paid and is still in. The contract works out each share and sends it only to the
+person who paid, so this needs no signature. The app's fee relay pays the fee.
 
 - It asks the contract for the status before sending, because our own records can be behind
 - A refund that fails does not stop the others. It is tried again after 1 minute, then 2, 4,
   8 and every 10
-- Running twice is safe. The contract refuses a second refund, and that counts as done
+- Running twice is safe. The contract refuses a refund to someone who has their money
+  back already, and that counts as done
 - Only collections in XLM, because another token's code could run up our fees
 - It needs `DATABASE_URL` and `RELAYER_API_KEY`. The logs say so if the key is missing
 
