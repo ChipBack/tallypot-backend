@@ -5,13 +5,14 @@ import { migrate } from "./database/migrate.ts";
 import { catchUp, claimDatabase, type IndexerOptions } from "./indexer/indexer.ts";
 import { repeat } from "./jobs.ts";
 import { type RefundOptions, sendDueRefunds } from "./refunds/refunds.ts";
+import { confirmTransfers } from "./transfers/transfers.ts";
 
 const INTERVAL_MS = 5_000;
 const REFUND_INTERVAL_MS = 60_000;
 
 /**
- * Indexes, sends alerts and sends refunds while the app is listening. They run
- * apart from the relay and from each other, so a problem in one does not stop the
+ * Indexes, confirms transfers, sends alerts and sends refunds while the app is
+ * listening. They run apart from the relay and from each other, so a problem in one does not stop the
  * rest.
  */
 export function backgroundJobs(
@@ -39,6 +40,10 @@ export function backgroundJobs(
 
   app.addHook("onListen", async () => {
     stops.push(repeat("Indexing", index, INTERVAL_MS, log));
+    const confirm = async () => {
+      if (ready) await confirmTransfers(options);
+    };
+    stops.push(repeat("Confirming transfers", confirm, INTERVAL_MS, log));
     if (push) {
       const send = async () => {
         if (ready) await sendDueAlerts({ ...options, push, log });

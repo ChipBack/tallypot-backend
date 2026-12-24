@@ -4,6 +4,7 @@ import { RelayError } from "./errors.ts";
 import type { RelayNetwork } from "./network.ts";
 import { checkCall } from "./policy.ts";
 import { RateLimiter } from "../rate-limit.ts";
+import { readTransfer, type Transfer } from "../transfers/transfers.ts";
 
 /** High, because a whole group on the same Wi-Fi shares one address. */
 const REQUESTS_PER_IP = 200;
@@ -20,9 +21,16 @@ const bodySchema = {
   },
 };
 
+interface RelayOptions {
+  config: Config;
+  network: RelayNetwork;
+  /** Told about XLM sent between wallets, before it is known to have worked. */
+  onTransfer?: (transfer: Transfer, hash: string) => void;
+}
+
 export function relayRoutes(
   app: FastifyInstance,
-  { config, network }: { config: Config; network: RelayNetwork },
+  { config, network, onTransfer }: RelayOptions,
   done: () => void,
 ) {
   const perIp = new RateLimiter(REQUESTS_PER_IP);
@@ -75,7 +83,21 @@ export function relayRoutes(
       // up someone else's limit.
       if (call.limitKey) limit(perKey, call.limitKey, reply);
 
-      return { success: true, data: await network.submit(func, auth) };
+      const transfer = readTransfer(call.func);
+      const report = (hash: unknown) => {
+        if (transfer && typeof hash === "string") onTransfer?.(transfer, hash);
+      };
+      try {
+        const data = await network.submit(func, auth);
+        report(data.hash);
+        return { success: true, data };
+      } catch (error) {
+        // After a timeout it may still go through.
+        if (error instanceof RelayError) {
+          report((error.details as { hash?: unknown } | undefined)?.hash);
+        }
+        throw error;
+      }
     },
   );
 

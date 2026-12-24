@@ -13,10 +13,18 @@ export interface EventPage {
   latestLedgerAt: Date;
 }
 
+export type TransactionResult =
+  /** The id sorts with those of events, by the order things happened. */
+  | { status: "succeeded"; id: string; at: Date }
+  | { status: "failed" }
+  /** Not in a ledger yet, or it never will be. */
+  | { status: "unknown" };
+
 export interface EventSource {
   /** The ledgers the RPC has now. */
   range(): Promise<{ oldest: number; latest: number }>;
   read(from: { cursor: string } | { startLedger: number }): Promise<EventPage>;
+  transaction(hash: string): Promise<TransactionResult>;
 }
 
 export function connectEvents(rpcUrl: string, contractId: string): EventSource {
@@ -44,7 +52,29 @@ export function connectEvents(rpcUrl: string, contractId: string): EventSource {
         latestLedgerAt: new Date(Number(page.latestLedgerCloseTime) * 1000),
       };
     },
+
+    async transaction(hash) {
+      const result = await server.getTransaction(hash);
+      switch (result.status) {
+        case rpc.Api.GetTransactionStatus.SUCCESS:
+          return {
+            status: "succeeded",
+            id: transactionId(result.ledger, result.applicationOrder),
+            at: new Date(Number(result.createdAt) * 1000),
+          };
+        case rpc.Api.GetTransactionStatus.FAILED:
+          return { status: "failed" };
+        case rpc.Api.GetTransactionStatus.NOT_FOUND:
+          return { status: "unknown" };
+      }
+    },
   };
+}
+
+/** Written like the RPC writes the id of an event: ledger, place in it, then zeros. */
+function transactionId(ledger: number, order: number): string {
+  const position = (BigInt(ledger) << 32n) | (BigInt(order) << 12n);
+  return `${position.toString().padStart(19, "0")}-0000000000`;
 }
 
 /** The top 32 bits of a cursor's first number are the ledger. */

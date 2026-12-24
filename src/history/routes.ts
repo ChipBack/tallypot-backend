@@ -1,7 +1,9 @@
+import { Asset } from "@stellar/stellar-sdk";
 import type { FastifyInstance } from "fastify";
 import { addressSchema, checkAddress, idParams } from "../api/requests.ts";
 import type { Database } from "../database/database.ts";
 import type { EventType } from "../indexer/events.ts";
+import type { PolicyOptions } from "../relay/policy.ts";
 
 /** The events that show up in a group's history. */
 const HISTORY_TYPES: EventType[] = [
@@ -24,6 +26,11 @@ const pageSchema = {
   },
 };
 
+interface Page {
+  limit: number;
+  before?: string;
+}
+
 const addressParams = {
   type: "object",
   required: ["address"],
@@ -32,9 +39,11 @@ const addressParams = {
 
 export function historyRoutes(
   app: FastifyInstance,
-  { database }: { database: Database },
+  { database, policy }: { database: Database; policy: PolicyOptions },
   done: () => void,
 ) {
+  const xlm = Asset.native().contractId(policy.networkPassphrase);
+
   app.get<{ Params: { address: string } }>(
     "/wallets/:address/groups",
     { schema: { params: addressParams } },
@@ -48,7 +57,41 @@ export function historyRoutes(
     },
   );
 
-  app.get<{ Params: { id: number }; Querystring: { limit: number; before?: string } }>(
+  app.get<{ Params: { address: string }; Querystring: Page }>(
+    "/wallets/:address/history",
+    { schema: { params: addressParams, querystring: pageSchema } },
+    ({ params: { address }, query: { limit, before } }) => {
+      checkAddress(address);
+      // Each half is cut to one page first, so neither reads more than it has to.
+      return database.query(
+        `(SELECT events.id, events.type, collections.group_id AS "groupId",
+            events.collection_id AS "collectionId", events.payout_id AS "payoutId",
+            $1 AS address, events.data->>'amount' AS amount, NULL AS by,
+            groups.token, events.at, events.tx_hash AS "txHash"
+          FROM events
+          JOIN collections ON collections.id = events.collection_id
+          JOIN groups ON groups.id = collections.group_id
+          WHERE (events.data->>'member' = $1
+                 AND events.type IN ('paid', 'refunded', 'chipped_back')
+              OR events.data->>'payee' = $1 AND events.type = 'payout_executed')
+            AND ($2::text IS NULL OR events.id < $2)
+          ORDER BY events.id DESC LIMIT $3)
+         UNION ALL
+         (SELECT id, CASE WHEN sender = $1 THEN 'sent' ELSE 'received' END,
+            NULL, NULL, NULL,
+            CASE WHEN sender = $1 THEN recipient ELSE sender END, amount::text, NULL,
+            $4, at, tx_hash
+          FROM transfers
+          WHERE (sender = $1 OR recipient = $1) AND id IS NOT NULL
+            AND ($2::text IS NULL OR id < $2)
+          ORDER BY id DESC LIMIT $3)
+         ORDER BY id DESC LIMIT $3`,
+        [address, before ?? null, limit, xlm],
+      );
+    },
+  );
+
+  app.get<{ Params: { id: number }; Querystring: Page }>(
     "/groups/:id/history",
     { schema: { params: idParams, querystring: pageSchema } },
     ({ params: { id }, query: { limit, before } }) =>

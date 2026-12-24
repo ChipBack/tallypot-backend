@@ -70,6 +70,7 @@ strings in the token's smallest unit.
 | Endpoint | Returns |
 |---|---|
 | `GET /wallets/:address/groups` | `[{ groupId, role }]` |
+| `GET /wallets/:address/history` | The same as a group's history, with `groupId` and `token` added |
 | `GET /groups/:id/history` | `[{ id, type, collectionId, payoutId, address, amount, by, at, txHash }]` |
 | `GET /collections/:id/payouts` | `[{ payoutId, status, payee, amount, note, requestedBy, requestedAt, approvedBy, payableAt, expiresAt }]` |
 | `GET /status` | `{ syncedAt, secondsBehind }`, both `null` until the first sync ends |
@@ -87,6 +88,12 @@ strings in the token's smallest unit.
 - `payoutId`, `approvedBy` and `payableAt` can be `null`. `status` is `pending`, `approved`,
   `executed`, `failed` or `cancelled`. As in the contract, an expired payout keeps its
   status, so compare `expiresAt` with the time.
+- A wallet's history has only the rows where its own money moved: `paid`, `refunded`,
+  `chipped_back`, `payout_executed` where it was the payee, and `sent` and `received` for
+  XLM sent with the relay. In those two, `address` is the other wallet, and `groupId`,
+  `collectionId` and `payoutId` are `null`. It pages like a group's history.
+- `token` is the token's contract address. **Only call it XLM if it is the native XLM
+  contract**, because anyone can make a group with a worthless token.
 - Officers write `note`. Show it as plain text.
 - Errors look like `{ statusCode, code, error, message }`.
 
@@ -94,6 +101,10 @@ Testnet's RPC keeps events for 7 days. A new database starts from there, or from
 `START_LEDGER`, so older groups are missing from it. The same happens if the app is off for
 longer than that; it then logs "History has a gap". So keep the database. It
 belongs to one `CONTRACT_ID`: after deploying a new contract, use a new, empty database.
+
+`sent` and `received` come from the relay, not from the contract, so a new database starts
+without them. A transfer shows up once the network confirms it, a few seconds after it was
+sent. One sent without our relay never does.
 
 ## Names and invite links
 
