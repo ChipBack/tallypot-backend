@@ -275,3 +275,7 @@ pnpm build
 
 The tests run on a real Postgres engine inside the process, so they need no database. CI
 runs the same checks on every pull request.
+
+## License
+
+[MIT](LICENSE)
