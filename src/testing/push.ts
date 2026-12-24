@@ -1,6 +1,11 @@
 import { createECDH, randomBytes } from "node:crypto";
 import type { AlertPayload } from "../alerts/message.ts";
-import type { PushMessage, PushResult, PushSender } from "../alerts/push.ts";
+import type {
+  PushMessage,
+  PushOutcome,
+  PushResult,
+  PushSender,
+} from "../alerts/push.ts";
 import type { Subscription } from "../alerts/subscription.ts";
 
 export function createSubscription(name: string): Subscription {
@@ -20,13 +25,13 @@ export class TestPush implements PushSender {
   readonly results = new Map<string, PushResult | Error>();
   readonly sent: { endpoint: string; message: PushMessage; payload: AlertPayload }[] = [];
 
-  async send({ endpoint }: Subscription, message: PushMessage): Promise<PushResult> {
+  async send({ endpoint }: Subscription, message: PushMessage): Promise<PushOutcome> {
     const result = this.results.get(endpoint) ?? "sent";
     if (result instanceof Error) throw result;
     if (result === "sent") {
       this.sent.push({ endpoint, message, payload: JSON.parse(message.payload) });
     }
-    return result;
+    return { result, answer: `test ${result}` };
   }
 
   /** The tag of each alert that got through. */

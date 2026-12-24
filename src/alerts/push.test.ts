@@ -25,7 +25,7 @@ function setup(respond: () => Promise<Response>) {
 test("sends an encrypted, signed message and does not follow redirects", async () => {
   const { push, fetch } = setup(async () => new Response(null, { status: 201 }));
 
-  expect(await push.send(subscription, message)).toBe("sent");
+  expect(await push.send(subscription, message)).toEqual({ result: "sent", answer: "201" });
 
   const [url, request] = fetch.mock.calls[0]!;
   expect(url).toBe(subscription.endpoint);
@@ -48,12 +48,37 @@ test.each([
   [302, "refused"],
 ])("a %i answer means %s", async (status, result) => {
   const { push } = setup(async () => new Response(null, { status }));
-  expect(await push.send(subscription, message)).toBe(result);
+  expect(await push.send(subscription, message)).toEqual({ result, answer: `${status}` });
 });
 
 test("a connection that fails is tried again", async () => {
   const { push } = setup(async () => {
     throw new TypeError("fetch failed");
   });
-  expect(await push.send(subscription, message)).toBe("retry");
+  expect(await push.send(subscription, message)).toEqual({
+    result: "retry",
+    answer: "no answer",
+  });
+});
+
+test.each([
+  ["https://web.push.apple.com/phone", null],
+  ["https://fcm.googleapis.com/fcm/send/phone", "payout-10"],
+  ["https://updates.push.services.mozilla.com/wpush/v2/phone", "payout-10"],
+])("a message to %s has the topic %s", async (endpoint, topic) => {
+  const { push, fetch } = setup(async () => new Response(null, { status: 201 }));
+  await push.send({ ...subscription, endpoint }, { ...message, topic: "payout-10" });
+  expect(new Headers(fetch.mock.calls[0]![1]?.headers).get("Topic")).toBe(topic);
+});
+
+test.each([
+  [400, '{"reason":"BadWebPushTopic"}', "refused", "400 BadWebPushTopic"],
+  [403, '{"reason":"BadJwtToken"}', "retry", "403 BadJwtToken"],
+  [400, '{"reason":"https://web.push.apple.com/phone"}', "refused", "400"],
+  [400, '{"reason":7}', "refused", "400"],
+  [400, "null", "refused", "400"],
+  [400, "no such device: phone", "refused", "400"],
+])("a %i answer with %s is logged safely", async (status, body, result, answer) => {
+  const { push } = setup(async () => new Response(body, { status }));
+  expect(await push.send(subscription, message)).toEqual({ result, answer });
 });

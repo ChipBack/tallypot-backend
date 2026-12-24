@@ -320,6 +320,9 @@ describe("failures", () => {
     push.results.clear();
     await runAt(50);
     expect(push.sent).toHaveLength(1);
+    expect(log.error).toHaveBeenCalledWith(
+      "The approved alert for payout 0 was refused by a push service (test refused)",
+    );
   });
 
   test("a crash between sending and saving sends again, with the same tag", async () => {
