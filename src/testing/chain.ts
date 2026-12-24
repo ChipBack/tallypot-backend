@@ -1,6 +1,6 @@
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import type { ContractEvent, EventType, RawEvent } from "../indexer/events.ts";
-import type { EventPage, EventSource } from "../indexer/source.ts";
+import type { EventPage, EventSource, TransactionResult } from "../indexer/source.ts";
 
 export const contractAddress = (byte: number) =>
   Address.contract(new Uint8Array(32).fill(byte)).toString();
@@ -21,6 +21,8 @@ export class TestChain implements EventSource {
   latest = 100;
   reads = 0;
   failure: Error | undefined;
+  /** What became of each transaction. The others are unknown. */
+  readonly results = new Map<string, TransactionResult>();
 
   emit<Type extends EventType>(type: Type, data: DataOf<Type>, at = new Date()): RawEvent {
     this.latest += 1;
@@ -49,6 +51,17 @@ export class TestChain implements EventSource {
     };
     this.events.push(event);
     return event;
+  }
+
+  async transaction(hash: string): Promise<TransactionResult> {
+    if (this.failure) throw this.failure;
+    return this.results.get(hash) ?? { status: "unknown" };
+  }
+
+  /** Makes a transaction succeed in a ledger of its own. */
+  confirm(hash: string, at: Date): void {
+    this.latest += 1;
+    this.results.set(hash, { status: "succeeded", id: position(this.latest), at });
   }
 
   async range() {

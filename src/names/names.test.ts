@@ -1,12 +1,4 @@
-import {
-  Asset,
-  authorizeEntry,
-  Keypair,
-  nativeToScVal,
-  Networks,
-  xdr,
-  Address,
-} from "@stellar/stellar-sdk";
+import { Keypair } from "@stellar/stellar-sdk";
 import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildApp } from "../app.ts";
 import { loadConfig } from "../config.ts";
@@ -15,10 +7,10 @@ import { claimDatabase } from "../indexer/indexer.ts";
 import { RelayError } from "../relay/errors.ts";
 import type { RelayNetwork } from "../relay/network.ts";
 import { createTestDatabase } from "../testing/database.ts";
+import { signTransfer as prove } from "../testing/transfer.ts";
 import { CONTRACT, MEMBER_1, MEMBER_2 } from "../testing/story.ts";
 import { cleanName } from "./name.ts";
 
-const XLM = Asset.native().contractId(Networks.TESTNET);
 const officer = Keypair.random();
 const otherOfficer = Keypair.random();
 const member = Keypair.random();
@@ -36,41 +28,6 @@ const newApp = () =>
     network: network as Partial<RelayNetwork> as RelayNetwork,
   });
 let app = newApp();
-
-async function prove(
-  signer: Keypair,
-  { to = signer.publicKey(), amount = 0n, contract = XLM, name = "transfer" } = {},
-) {
-  const call = new xdr.InvokeContractArgs({
-    contractAddress: Address.fromString(contract).toScAddress(),
-    functionName: name,
-    args: [
-      nativeToScVal(signer.publicKey(), { type: "address" }),
-      nativeToScVal(to, { type: "address" }),
-      nativeToScVal(amount, { type: "i128" }),
-    ],
-  });
-  const entry = new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-      new xdr.SorobanAddressCredentials({
-        address: Address.fromString(signer.publicKey()).toScAddress(),
-        nonce: 1n,
-        signatureExpirationLedger: 100,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
-    rootInvocation: new xdr.SorobanAuthorizedInvocation({
-      function:
-        xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(call),
-      subInvocations: [],
-    }),
-  });
-  const signed = await authorizeEntry(entry, signer, 100, Networks.TESTNET);
-  return {
-    func: xdr.HostFunction.hostFunctionTypeInvokeContract(call).toXdr("base64"),
-    auth: [signed.toXdr("base64")],
-  };
-}
 
 async function post(url: string, payload: object) {
   const response = await app.inject({ method: "POST", url, payload });

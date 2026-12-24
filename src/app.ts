@@ -8,6 +8,7 @@ import { connectDatabase, type Database } from "./database/database.ts";
 import { connectEvents, type EventSource } from "./indexer/source.ts";
 import { connectNetwork, type RelayNetwork } from "./relay/network.ts";
 import { relayRoutes } from "./relay/routes.ts";
+import { saveTransfer } from "./transfers/transfers.ts";
 
 export interface AppOptions {
   config?: Config;
@@ -36,8 +37,6 @@ export function buildApp({
   });
 
   app.get("/health", () => ({ ok: true }));
-  app.register(relayRoutes, { config, network });
-
   const { contractId, networkPassphrase, startLedger, maxResourceFee } = config;
   const database =
     services.database ??
@@ -46,6 +45,19 @@ export function buildApp({
           app.log.error(`Database connection lost: ${error.message}`),
         )
       : undefined);
+
+  app.register(relayRoutes, {
+    config,
+    network,
+    // Not waited for: a problem with the list must not hold up or fail a payment.
+    onTransfer: (transfer, hash) => {
+      if (!database) return;
+      saveTransfer(database, transfer, hash).catch((error: Error) =>
+        app.log.error(`Transfer ${hash} is missing from the history: ${error.message}`),
+      );
+    },
+  });
+
   const push =
     services.push ??
     (config.vapidPrivateKey

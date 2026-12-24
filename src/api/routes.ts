@@ -56,7 +56,7 @@ export function apiRoutes(
   });
 
   app.register(indexerRoutes, { database });
-  app.register(historyRoutes, { database });
+  app.register(historyRoutes, { database, policy });
   app.register(alertRoutes, { database, push });
   app.register(nameRoutes, { database, network, policy });
   done();
