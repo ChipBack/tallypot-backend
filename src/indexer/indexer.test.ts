@@ -64,6 +64,7 @@ function wholeStory() {
     { collection_id: 0, payout_id: 2, approved_by: OFFICER_3, payee: PAYEE, amount: "60000000" },
     NOW,
   );
+  chain.emit("collection_closed", { collection_id: 0, balance: "1" }, NOW);
   chain.emit("refunded", { collection_id: 0, member: MEMBER_1, amount: "1" }, NOW);
   const change = { group_id: 0, old: OFFICER_3, new: NEW_OFFICER };
   chain.emit("officer_change_proposed", { ...change, proposer: OFFICER_1 }, NOW);
@@ -75,7 +76,7 @@ test("saves every kind of event and what follows from it", async () => {
   await catchUp(options);
 
   const types = await database.query<{ type: string }>("SELECT DISTINCT type FROM events");
-  expect(types).toHaveLength(13);
+  expect(types).toHaveLength(14);
   expect(log.warn).not.toHaveBeenCalled();
   expect(await database.query("SELECT id, status FROM payouts ORDER BY id")).toEqual([
     { id: 0, status: "failed" },
@@ -185,8 +186,8 @@ test("skips an event type it does not know, and keeps going", async () => {
 
 test("saves a note that is not valid text", async () => {
   fundedCollection(chain, NOW);
-  requestPayout(chain, 0, NOW, "a\0b");
-  requestPayout(chain, 1, NOW, new Uint8Array([0x61, 0xff]));
+  requestPayout(chain, 0, NOW, { note: "a\0b" });
+  requestPayout(chain, 1, NOW, { note: new Uint8Array([0x61, 0xff]) });
 
   await catchUp(options);
 

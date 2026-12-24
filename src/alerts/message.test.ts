@@ -9,6 +9,7 @@ const shortPayee = `${PAYEE.slice(0, 4)}...${PAYEE.slice(-4)}`;
 const payout: AnnouncedPayout = {
   id: 7,
   collectionId: 3,
+  title: "Football",
   payee: PAYEE,
   amount: "6000000000",
   note: "Hall rent",
@@ -73,6 +74,20 @@ test.each([
   ["x".repeat(200), "x".repeat(64)],
 ])("the note %j is shown as %j", (note, shown) => {
   expect(alert("approved", { note }).body).toContain(`Officer's note: "${shown}"`);
+});
+
+test("a closed collection is named, and says the money is coming back", () => {
+  expect(alert("closed")).toMatchObject({
+    title: "Collection closed",
+    body: '"Football" is closed. Someone chipped back, so everyone is getting their share back.',
+    tag: "payout-7-closed",
+  });
+  expect(alert("closed", { title: null }).body).toMatch(/^Your collection is closed\./);
+  expect(alert("closed", { title: "Go to evil.com" }).body).not.toContain("evil");
+});
+
+test("a closed collection in another token asks people to fetch their share", () => {
+  expect(alert("closed", { token: PAYEE }).body).toContain("Tap to get your share back.");
 });
 
 test("an empty note is left out", () => {

@@ -7,12 +7,23 @@ import type { PushSender } from "./push.ts";
 import type { Subscription } from "./subscription.ts";
 
 const BATCH_SIZE = 50;
+
+/**
+ * Who an alert goes to. Refunds start right after a collection closes, so those who
+ * already have theirs are still told. Someone who chipped back never is.
+ */
+const IS_TOLD = `CASE WHEN alert.kind = 'closed' THEN NOT EXISTS (
+    SELECT 1 FROM events
+    WHERE events.collection_id = payers.collection_id
+      AND events.type = 'chipped_back' AND events.data->>'member' = payers.address
+  ) ELSE NOT payers.has_left END`;
+
 /** Longer than sending a batch can take. After a crash, the wait to try again. */
 const CLAIM_MS = 30_000;
 const FIRST_RETRY_MS = 5_000;
 const MAX_RETRY_MS = 60 * 60_000;
-/** How long the result of a payout is still news. */
-const RESULT_MS = 24 * 60 * 60_000;
+/** How long the result of a payout, or a closed collection, is still news. */
+const NEWS_MS = 24 * 60 * 60_000;
 /** The longest a push service has to keep a message. */
 const MAX_TTL_SECONDS = 28 * 24 * 60 * 60;
 
@@ -48,20 +59,21 @@ export async function sendDueAlerts(options: DeliveryOptions): Promise<void> {
   }
 }
 
-/** Gives each due alert, once, to every device of everyone who is still in. */
+/** Gives each due alert, once, to every device of everyone it is for. */
 async function queueDueAlerts(database: Database, now: Date): Promise<void> {
   await database.query(
-    `WITH due AS (
+    `WITH alert AS (
        UPDATE alerts SET queued_at = $1
        WHERE queued_at IS NULL AND due_at <= $1
        RETURNING payout_id, kind
      )
      INSERT INTO deliveries (payout_id, kind, endpoint, address, next_attempt_at)
-     SELECT due.payout_id, due.kind, devices.endpoint, devices.address, $1
-     FROM due
-     JOIN payouts ON payouts.id = due.payout_id
-     JOIN payers ON payers.collection_id = payouts.collection_id AND NOT payers.has_left
+     SELECT alert.payout_id, alert.kind, devices.endpoint, devices.address, $1
+     FROM alert
+     JOIN payouts ON payouts.id = alert.payout_id
+     JOIN payers ON payers.collection_id = payouts.collection_id
      JOIN devices ON devices.address = payers.address
+     WHERE ${IS_TOLD}
      ON CONFLICT DO NOTHING`,
     [now],
   );
@@ -75,24 +87,30 @@ async function claimDeliveries(database: Database, now: Date): Promise<Delivery[
   return database.transaction(async (tx) => {
     const rows = await tx.query<DeliveryRow>(
       `SELECT deliveries.id, deliveries.kind, deliveries.endpoint, deliveries.attempts,
-         devices.p256dh, devices.auth, alerts.due_at, groups.token,
+         devices.p256dh, devices.auth, alert.due_at, groups.token,
+         opened.data->>'title' AS title,
          payouts.id AS payout_id, payouts.collection_id, payouts.payee, payouts.amount,
          payouts.note, payouts.status, payouts.payable_at, payouts.expires_at
        FROM deliveries
        JOIN devices USING (address, endpoint)
-       JOIN alerts USING (payout_id, kind)
+       JOIN alerts AS alert USING (payout_id, kind)
        JOIN payouts ON payouts.id = deliveries.payout_id
        JOIN payers ON payers.collection_id = payouts.collection_id
          AND payers.address = deliveries.address
        LEFT JOIN collections ON collections.id = payouts.collection_id
        LEFT JOIN groups ON groups.id = collections.group_id
+       LEFT JOIN events AS opened ON opened.collection_id = collections.id
+         AND opened.type = 'collection_opened'
        WHERE deliveries.finished_at IS NULL AND deliveries.next_attempt_at <= $1
-         AND NOT payers.has_left
-         AND CASE WHEN deliveries.kind = 'result' THEN alerts.due_at > $2
+         AND ${IS_TOLD}
+         -- Once a collection is closed, only a payout that was sent is still news.
+         AND (deliveries.kind = 'closed' OR collections.closed_at IS NULL
+           OR payouts.status = 'executed')
+         AND CASE WHEN deliveries.kind IN ('result', 'closed') THEN alert.due_at > $2
              ELSE payouts.status = 'approved' AND payouts.expires_at > $1 END
        ORDER BY deliveries.next_attempt_at
        LIMIT $3 FOR UPDATE OF deliveries SKIP LOCKED`,
-      [now, new Date(now.getTime() - RESULT_MS), BATCH_SIZE],
+      [now, new Date(now.getTime() - NEWS_MS), BATCH_SIZE],
     );
     await tx.query(
       `UPDATE deliveries SET attempts = attempts + 1, next_attempt_at = $2
@@ -112,6 +130,7 @@ interface DeliveryRow {
   auth: string;
   due_at: Date;
   token: string | null;
+  title: string | null;
   payout_id: number;
   collection_id: number;
   payee: string;
@@ -132,12 +151,13 @@ function toDelivery(row: DeliveryRow): Delivery {
     },
     failures: row.attempts,
     usefulUntil:
-      row.kind === "result"
-        ? new Date(row.due_at.getTime() + RESULT_MS)
+      row.kind === "result" || row.kind === "closed"
+        ? new Date(row.due_at.getTime() + NEWS_MS)
         : row.expires_at,
     payout: {
       id: row.payout_id,
       collectionId: row.collection_id,
+      title: row.title,
       payee: row.payee,
       amount: row.amount,
       note: row.note,

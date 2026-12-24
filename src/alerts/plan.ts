@@ -1,6 +1,6 @@
 import type { Queryable } from "../database/database.ts";
 
-export type AlertKind = "approved" | "reminder" | "result";
+export type AlertKind = "approved" | "reminder" | "result" | "closed";
 
 export async function planApprovalAlerts(
   tx: Queryable,
@@ -26,6 +26,21 @@ export async function planResultAlert(
     [payoutId],
   );
   if (announced.length > 0) await plan(tx, payoutId, "result", finishedAt);
+}
+
+/** Tells people through the payout that was waiting, which can now never be paid. */
+export async function planClosedAlert(
+  tx: Queryable,
+  collectionId: number,
+  closedAt: Date,
+): Promise<void> {
+  // Expired payouts stay approved here, so take the one approved last.
+  const [payout] = await tx.query<{ id: number }>(
+    `SELECT id FROM payouts WHERE collection_id = $1 AND status = 'approved'
+     ORDER BY payable_at DESC, id DESC LIMIT 1`,
+    [collectionId],
+  );
+  if (payout) await plan(tx, payout.id, "closed", closedAt);
 }
 
 /** Skips what was due before the first sync, so a rebuild sends nothing old. */

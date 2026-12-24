@@ -21,6 +21,7 @@ interface EventData {
   paid: { collection_id: number; member: string; amount: string; paid_at: string };
   refunded: { collection_id: number; member: string; amount: string };
   chipped_back: { collection_id: number; member: string; amount: string };
+  collection_closed: { collection_id: number; balance: string };
   payout_requested: {
     collection_id: number;
     payout_id: number;
@@ -75,6 +76,7 @@ const TOPICS: Record<EventType, string[]> = {
   paid: ["collection_id", "member"],
   refunded: ["collection_id", "member"],
   chipped_back: ["collection_id", "member"],
+  collection_closed: ["collection_id"],
   payout_requested: ["collection_id", "payout_id"],
   payout_approved: ["collection_id", "payout_id"],
   payout_executed: ["collection_id", "payout_id"],

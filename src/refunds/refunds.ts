@@ -12,7 +12,8 @@ import type { RelayNetwork } from "../relay/network.ts";
 
 /** Refunds sent at the same time. */
 const BATCH_SIZE = 10;
-const ALREADY_REFUNDED = /^HostError: Error\(Contract, #16\)/;
+/** `AlreadyRefunded`, and `AlreadyLeft` for someone who chipped back. */
+const HAS_MONEY_BACK = /^HostError: Error\(Contract, #(16|28)\)/;
 
 export interface RefundOptions {
   database: Database;
@@ -25,12 +26,12 @@ export interface RefundOptions {
   now?: () => Date;
 }
 
-/** Sends everyone's money back from the collections that missed their target. */
+/** Sends everyone's money back from the collections that failed or closed. */
 export async function sendDueRefunds(options: RefundOptions): Promise<void> {
   const { log } = options;
-  for (const id of await findFailedCollections(options)) {
+  for (const id of await findRefundableCollections(options)) {
     try {
-      if (await hasFailed(id, options)) await refundPayers(id, options);
+      if (await isRefundable(id, options)) await refundPayers(id, options);
     } catch (error) {
       log.error(`Refunding collection ${id} failed, trying again soon: ${describe(error)}`);
     }
@@ -38,11 +39,12 @@ export async function sendDueRefunds(options: RefundOptions): Promise<void> {
 }
 
 /**
- * Finds collections that look failed and have a refund to try. What was paid in
- * never goes down, so the payers who left still count towards the target. Only
- * XLM, because another token's code could run up our fees.
+ * Finds collections that closed, or look like they missed their target, and have a
+ * refund to try. What was paid in never goes down, so the payers who left still
+ * count towards the target. Only XLM, because another token's code could run up our
+ * fees.
  */
-async function findFailedCollections({
+async function findRefundableCollections({
   database,
   networkPassphrase,
   now = () => new Date(),
@@ -52,9 +54,9 @@ async function findFailedCollections({
      FROM collections
      JOIN groups ON groups.id = collections.group_id
      JOIN payers ON payers.collection_id = collections.id
-     WHERE collections.deadline < $1 AND groups.token = $2
+     WHERE groups.token = $2 AND (closed_at IS NOT NULL OR deadline < $1)
      GROUP BY collections.id
-     HAVING count(*) * collections.amount < collections.target
+     HAVING (closed_at IS NOT NULL OR count(*) * collections.amount < collections.target)
        AND bool_or(NOT has_left AND (next_refund_at IS NULL OR next_refund_at <= $1))
      ORDER BY collections.deadline`,
     [now(), Asset.native().contractId(networkPassphrase)],
@@ -63,13 +65,13 @@ async function findFailedCollections({
 }
 
 /** Asks the contract, because our own records can be behind or incomplete. */
-async function hasFailed(
+async function isRefundable(
   id: number,
   { network, contractId }: RefundOptions,
 ): Promise<boolean> {
   const result = await network.read(call(contractId, "get_collection", [u32(id)]));
   const { status } = scValToNative(result) as { status: [string] };
-  return status[0] === "Failed";
+  return status[0] === "Failed" || status[0] === "Closed";
 }
 
 async function refundPayers(id: number, options: RefundOptions): Promise<void> {
@@ -124,16 +126,16 @@ async function refund(
     const { hash } = await network.submit(func.toXdr("base64"), []);
     log.info(`${name} was sent: ${hash}`);
   } catch (error) {
-    if (error instanceof RelayError && ALREADY_REFUNDED.test(error.message)) {
-      // Someone else sent it, and the indexer has not seen it or never will.
-      await markRefunded(database, id, payer).catch(() => {});
+    if (error instanceof RelayError && HAS_MONEY_BACK.test(error.message)) {
+      // They have it already, and the indexer has not seen it or never will.
+      await markLeft(database, id, payer).catch(() => {});
       return;
     }
     log.error(`${name} failed, trying again later: ${describe(error)}`);
   }
 }
 
-async function markRefunded(
+async function markLeft(
   database: Database,
   id: number,
   payer: string,

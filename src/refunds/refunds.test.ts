@@ -1,12 +1,19 @@
 import { Networks, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { afterAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { migrate } from "../database/migrate.ts";
 import { catchUp, claimDatabase } from "../indexer/indexer.ts";
 import { RelayError } from "../relay/errors.ts";
 import type { RelayNetwork } from "../relay/network.ts";
 import { contractAddress, TestChain } from "../testing/chain.ts";
 import { createTestDatabase } from "../testing/database.ts";
-import { CONTRACT, fundedCollection, MEMBER_1, MEMBER_2 } from "../testing/story.ts";
+import {
+  approvePayout,
+  CONTRACT,
+  fundedCollection,
+  MEMBER_1,
+  MEMBER_2,
+  requestPayout,
+} from "../testing/story.ts";
 import { sendDueRefunds } from "./refunds.ts";
 
 const START = new Date("2026-12-24T12:00:00Z").getTime();
@@ -21,6 +28,8 @@ let chain: TestChain;
 let time: Date;
 let status: string;
 let refunded: Set<string>;
+/** What the contract answers for someone who already has their money. */
+let refusal: number;
 /** Stands in for the network, with the contract's own refund rules. */
 let network: { [Name in keyof RelayNetwork]: ReturnType<typeof vi.fn<RelayNetwork[Name]>> };
 
@@ -84,10 +93,11 @@ beforeEach(async () => {
   time = at(0);
   status = "Failed";
   refunded = new Set();
+  refusal = 16;
   network = {
     simulate: vi.fn(async (func) => {
       if (refunded.has(argumentsOf(func).args[1])) {
-        throw new RelayError(400, "SIMULATION_FAILED", "HostError: Error(Contract, #16)\n\nEvent log");
+        throw new RelayError(400, "SIMULATION_FAILED", `HostError: Error(Contract, #${refusal})\n\nEvent log`);
       }
       return 100n;
     }),
@@ -100,9 +110,9 @@ beforeEach(async () => {
       ]),
     ),
     submit: vi.fn(async (func) => {
-      const member = argumentsOf(xdr.HostFunction.fromXdr(func, "base64")).args[1];
+      const [id, member] = argumentsOf(xdr.HostFunction.fromXdr(func, "base64")).args;
       refunded.add(member);
-      chain.emit("refunded", { collection_id: FAILED, member, amount: "50000000" }, time);
+      chain.emit("refunded", { collection_id: id, member, amount: "50000000" }, time);
       return { transactionId: "id", hash: "ab", status: "confirmed" };
     }),
   };
@@ -262,5 +272,74 @@ test("leaves groups that use another token alone", async () => {
   expect(argumentsOf(network.read.mock.calls[0]![0])).toEqual({
     name: "get_collection",
     args: [FAILED],
+  });
+});
+
+describe("a collection that closes because someone chipped back", () => {
+  const OTHERS = [MEMBER_2, ...[10, 11, 12].map(contractAddress)];
+  const chipBack = (member: string, minutes: number) =>
+    chain.emit("chipped_back", { collection_id: 2, member, amount: "50000000" }, at(minutes));
+
+  /** Five people pay 5 XLM each, and a payout waits. The deadline is far away. */
+  function fivePaid(target: string) {
+    chain.emit(
+      "collection_opened",
+      {
+        group_id: 0,
+        collection_id: 2,
+        title: "Football",
+        amount: "50000000",
+        target,
+        deadline: String(at(10_000).getTime() / 1000),
+        notice: "3600",
+      },
+      at(0),
+    );
+    for (const member of [MEMBER_1, ...OTHERS]) pay(2, member);
+    requestPayout(chain, 0, at(1), { collectionId: 2 });
+    approvePayout(chain, 0, at(1), 2);
+  }
+
+  beforeEach(() => {
+    status = "Closed";
+  });
+
+  test("refunds the four who are still in, once, before the deadline", async () => {
+    fivePaid("250000000");
+    await runAt(2);
+    expect(network.read).not.toHaveBeenCalled();
+
+    chipBack(MEMBER_1, 3);
+    chain.emit("collection_closed", { collection_id: 2, balance: "200000000" }, at(3));
+    await runAt(3);
+    expect(sent().sort()).toEqual([...OTHERS].sort());
+
+    await database.query("UPDATE indexer SET cursor = NULL");
+    await runAt(4);
+    await runAt(9);
+    expect(network.submit).toHaveBeenCalledTimes(4);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  test("does nothing while enough people are still in", async () => {
+    fivePaid("200000000");
+    chipBack(MEMBER_1, 3);
+    await runAt(4);
+    expect(network.read).not.toHaveBeenCalled();
+    expect(network.submit).not.toHaveBeenCalled();
+  });
+
+  test("someone who chips back just before their refund counts as done", async () => {
+    fivePaid("250000000");
+    chipBack(MEMBER_1, 3);
+    chain.emit("collection_closed", { collection_id: 2, balance: "200000000" }, at(3));
+    refunded.add(MEMBER_2);
+    refusal = 28;
+
+    await runAt(3);
+    await runAt(5, { indexing: false });
+    expect(sent()).not.toContain(MEMBER_2);
+    expect(network.simulate).toHaveBeenCalledTimes(4 + 3);
+    expect(log.error).not.toHaveBeenCalled();
   });
 });

@@ -4,6 +4,8 @@ import type { AlertKind } from "./plan.ts";
 export interface AnnouncedPayout {
   id: number;
   collectionId: number;
+  /** Written by an officer. Missing for the same reason as `token`. */
+  title: string | null;
   payee: string;
   amount: string;
   note: string;
@@ -28,7 +30,7 @@ export interface AlertPayload {
   payableAt: string;
 }
 
-const MAX_NOTE = 64;
+const MAX_TEXT = 64;
 const XLM_DECIMALS = 7;
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -55,7 +57,9 @@ export function buildAlert(
   const payee = `${payout.payee.slice(0, 4)}...${payout.payee.slice(-4)}`;
 
   return {
-    ...describe(kind, payout, amount, payee, now),
+    ...(kind === "closed"
+      ? describeClosing(payout, isXlm)
+      : describe(kind, payout, amount, payee, now)),
     tag: `payout-${payout.id}-${kind}`,
     url: `/collections/${payout.collectionId}?payout=${payout.id}`,
     payoutId: payout.id,
@@ -67,15 +71,30 @@ export function buildAlert(
   };
 }
 
+/** We only send refunds in XLM. Members get other tokens back in the app. */
+function describeClosing(
+  { title }: AnnouncedPayout,
+  isXlm: boolean,
+): Pick<AlertPayload, "title" | "body"> {
+  const name = cleanText(title ?? "");
+  const refunds = isXlm
+    ? "so everyone is getting their share back."
+    : "so the payout will not be sent. Tap to get your share back.";
+  return {
+    title: "Collection closed",
+    body: `${name ? `"${name}"` : "Your collection"} is closed. Someone chipped back, ${refunds}`,
+  };
+}
+
 function describe(
-  kind: AlertKind,
+  kind: Exclude<AlertKind, "closed">,
   { status, note, payableAt }: AnnouncedPayout,
   amount: string,
   payee: string,
   now: Date,
 ): Pick<AlertPayload, "title" | "body"> {
   // The officer's words go last and are labelled, so they cannot pass for ours.
-  const quoted = cleanNote(note);
+  const quoted = cleanText(note);
   const ending = quoted ? ` Officer's note: "${quoted}"` : "";
   const leaves =
     payableAt > now
@@ -107,14 +126,14 @@ function describe(
   }
 }
 
-/** Officers write notes, so a note must not add links, lines or hidden text. */
-function cleanNote(note: string): string {
-  const text = note
+/** Officers write notes and titles, so they must not add links, lines or hidden text. */
+function cleanText(value: string): string {
+  const text = value
     .replace(/[\p{C}\p{Z}\s]+/gu, " ")
     .replace(/\S*(?:\/\/|[\p{L}\p{N}]\.\p{L}{2,})\S*/gu, "[link removed]")
     .replace(/["“”]/g, "'")
     .trim();
-  return [...text].slice(0, MAX_NOTE).join("");
+  return [...text].slice(0, MAX_TEXT).join("");
 }
 
 function formatXlm(stroops: string): string {
