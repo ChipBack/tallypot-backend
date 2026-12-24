@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { HttpError } from "../api/errors.ts";
 import {
   addressSchema,
@@ -15,7 +15,7 @@ import { cleanName } from "./name.ts";
 import { type Proof, readSigner } from "./proof.ts";
 
 /** Each one asks the network to check a signature. */
-const INVITES_PER_IP = 30;
+const PROOFS_PER_IP = 30;
 /** High, because a whole group on the same Wi-Fi shares one address. */
 const JOINS_PER_IP = 200;
 /** Stops someone with the code from filling the database. */
@@ -31,6 +31,12 @@ const proofSchema = {
     func: { type: "string", minLength: 1 },
     auth: { type: "array", maxItems: 1, items: { type: "string", minLength: 1 } },
   },
+};
+
+const removeSchema = {
+  ...proofSchema,
+  required: [...proofSchema.required, "address"],
+  properties: { ...proofSchema.properties, address: addressSchema },
 };
 
 const joinSchema = {
@@ -61,25 +67,56 @@ export function nameRoutes(
   { database, network, policy }: NameOptions,
   done: () => void,
 ) {
-  const invitesPerIp = new RateLimiter(INVITES_PER_IP);
+  const proofsPerIp = new RateLimiter(PROOFS_PER_IP);
   const joinsPerIp = new RateLimiter(JOINS_PER_IP);
+
+  async function requireOfficer(
+    { ip, params, body }: { ip: string; params: { id: number }; body: Proof },
+    reply: FastifyReply,
+  ): Promise<void> {
+    limitRequests(proofsPerIp, ip, reply);
+    const signer = await readSigner(body, network, policy);
+    const officer = await database.query(
+      `SELECT 1 FROM group_roles
+       WHERE group_id = $1 AND address = $2 AND role = 'officer'`,
+      [params.id, signer],
+    );
+    if (officer.length === 0) {
+      throw new HttpError(403, "NOT_OFFICER", "Only this group's officers can do this");
+    }
+  }
 
   app.post<{ Params: { id: number }; Body: Proof }>(
     "/groups/:id/invite",
     { schema: { params: idParams, body: proofSchema }, bodyLimit: MAX_BODY_BYTES },
     async (request, reply) => {
-      limitRequests(invitesPerIp, request.ip, reply);
+      await requireOfficer(request, reply);
+      return { code: await getInviteCode(database, request.params.id) };
+    },
+  );
+
+  app.post<{ Params: { id: number }; Body: Proof }>(
+    "/groups/:id/invite/replace",
+    { schema: { params: idParams, body: proofSchema }, bodyLimit: MAX_BODY_BYTES },
+    async (request, reply) => {
+      await requireOfficer(request, reply);
+      return { code: await replaceInviteCode(database, request.params.id) };
+    },
+  );
+
+  app.post<{ Params: { id: number }; Body: Proof & { address: string } }>(
+    "/groups/:id/names/remove",
+    { schema: { params: idParams, body: removeSchema }, bodyLimit: MAX_BODY_BYTES },
+    async (request, reply) => {
       const { id } = request.params;
-      const signer = await readSigner(request.body, network, policy);
-      const officer = await database.query(
-        `SELECT 1 FROM group_roles
-         WHERE group_id = $1 AND address = $2 AND role = 'officer'`,
-        [id, signer],
-      );
-      if (officer.length === 0) {
-        throw new HttpError(403, "NOT_OFFICER", "Only this group's officers can invite");
-      }
-      return { code: await getInviteCode(database, id) };
+      const { address } = request.body;
+      checkAddress(address);
+      await requireOfficer(request, reply);
+      await database.query("DELETE FROM names WHERE group_id = $1 AND address = $2", [
+        id,
+        address,
+      ]);
+      return reply.code(204).send();
     },
   );
 
@@ -121,11 +158,24 @@ async function getInviteCode(database: Database, id: number): Promise<string> {
     `INSERT INTO invites (group_id, code) VALUES ($1, $2)
      ON CONFLICT (group_id) DO UPDATE SET code = invites.code
      RETURNING code`,
-    [id, randomBytes(16).toString("base64url")],
+    [id, newCode()],
   );
   if (!invite) throw new Error("The invite code was not saved");
   return invite.code;
 }
+
+/** Every link with the old code stops working. The names stay. */
+async function replaceInviteCode(database: Database, id: number): Promise<string> {
+  const code = newCode();
+  await database.query(
+    `INSERT INTO invites (group_id, code) VALUES ($1, $2)
+     ON CONFLICT (group_id) DO UPDATE SET code = excluded.code`,
+    [id, code],
+  );
+  return code;
+}
+
+const newCode = () => randomBytes(16).toString("base64url");
 
 /** A wrong code and a group without one look the same to the caller. */
 async function checkCode(database: Database, id: number, code: string): Promise<void> {

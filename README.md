@@ -115,15 +115,19 @@ names in testing.
 | Endpoint | Send | Returns |
 |---|---|---|
 | `POST /groups/:id/invite` | `{ func, auth }`, a proof that an officer is asking | `{ code }` |
+| `POST /groups/:id/invite/replace` | `{ func, auth }`, the same proof | `{ code }`, a new one. Links with the old code stop working |
 | `POST /groups/:id/join` | `{ code, address, name }` | `{ address, name }` |
 | `GET /groups/:id/names` | The code in an `X-Invite-Code` header | `[{ address, name }]` |
+| `POST /groups/:id/names/remove` | `{ func, auth, address }`, the same proof and whose name to remove | 204 |
 
 - **The proof** is a transfer of 0 XLM from the officer's wallet to itself, signed and sent
   here in the same form as to `/relay`. We only simulate it, so it is never sent to the
   network and costs nothing
 - Every officer of a group gets the same code. Anyone with it can read the group's names
   and save one, so share the link only with the group
-- The first name saved for an address stays. `join` returns the name that was kept
+- The first name saved for an address stays, until an officer removes it. `join` returns
+  the name that was kept
+- To stop someone who enters a rude name again, replace the code too. That keeps the names
 - A name has up to 40 characters, and a group up to 1,000 names
 - Saving a name does not add anyone to the group. An officer still does that on the contract
 - A new group works here a few seconds after it is created, once the indexer has seen it

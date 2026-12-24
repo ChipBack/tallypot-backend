@@ -11,7 +11,11 @@ function setup(respond: () => Promise<Response>) {
   const ecdh = createECDH("prime256v1");
   ecdh.generateKeys();
   const push = connectPush({
-    privateKey: ecdh.getPrivateKey("base64url"),
+    // getPrivateKey leaves out zeros at the start, and the key must be 32 bytes.
+    privateKey: Buffer.from(
+      ecdh.getPrivateKey("hex").padStart(64, "0"),
+      "hex",
+    ).toString("base64url"),
     subject: "https://app.example",
     fetch,
   });
