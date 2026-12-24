@@ -92,6 +92,36 @@ Testnet's RPC keeps events for 7 days. A new database starts from there, or from
 longer than that; it then logs "History has a gap". So keep the database. It
 belongs to one `CONTRACT_ID`: after deploying a new contract, use a new, empty database.
 
+## Names and invite links
+
+These let the app show "Ada" next to a wallet address. **Names are typed by people
+themselves and nobody checks them, so the app must say they are unverified.** Use made-up
+names in testing.
+
+| Endpoint | Send | Returns |
+|---|---|---|
+| `POST /groups/:id/invite` | `{ func, auth }`, a proof that an officer is asking | `{ code }` |
+| `POST /groups/:id/join` | `{ code, address, name }` | `{ address, name }` |
+| `GET /groups/:id/names` | The code in an `X-Invite-Code` header | `[{ address, name }]` |
+
+- **The proof** is a transfer of 0 XLM from the officer's wallet to itself, signed and sent
+  here in the same form as to `/relay`. We only simulate it, so it is never sent to the
+  network and costs nothing
+- Every officer of a group gets the same code. Anyone with it can read the group's names
+  and save one, so share the link only with the group
+- The first name saved for an address stays. `join` returns the name that was kept
+- A name has up to 40 characters, and a group up to 1,000 names
+- Saving a name does not add anyone to the group. An officer still does that on the contract
+- A new group works here a few seconds after it is created, once the indexer has seen it
+
+| Refused with | Meaning |
+|---|---|
+| 401 `BAD_PROOF` | The signature is missing, wrong or for something else |
+| 403 `NOT_OFFICER` | The signer is not an officer of this group |
+| 403 `BAD_CODE` | The code is wrong, or the group has none yet |
+| 400 `BAD_NAME` | The name is empty, too long or has hidden characters |
+| 409 `TOO_MANY_NAMES` | The group is full |
+
 ## Phone alerts
 
 Everyone who has paid into a collection and has not left gets an alert when a payout is
