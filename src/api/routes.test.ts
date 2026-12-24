@@ -33,6 +33,25 @@ const get = async (url: string) => {
 };
 const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
 
+const index = () =>
+  catchUp({ database, source: chain, contractId: CONTRACT, startLedger: 0, log });
+
+function openCollection(id: number, groupId: number) {
+  chain.emit(
+    "collection_opened",
+    {
+      group_id: groupId,
+      collection_id: id,
+      title: "Kit",
+      amount: "1",
+      target: "1",
+      deadline: "1",
+      notice: "1",
+    },
+    NOW,
+  );
+}
+
 beforeAll(async () => {
   await migrate(database);
   await claimDatabase({ database, contractId: CONTRACT });
@@ -42,7 +61,7 @@ beforeAll(async () => {
   chain.emit("officer_changed", { group_id: 0, old: OFFICER_3, new: NEW_OFFICER }, NOW);
   requestPayout(chain, 5, NOW);
   approvePayout(chain, 5, NOW);
-  await catchUp({ database, source: chain, contractId: CONTRACT, startLedger: 0, log });
+  await index();
 });
 
 afterAll(() => app.close());
@@ -69,21 +88,9 @@ describe("GET /wallets/:address/groups", () => {
 describe("GET /groups/:id/history", () => {
   test("shows a collection that closed, with what is left for the others", async () => {
     chain.emit("group_created", { group_id: 1, creator: OFFICER_1, token: PAYEE, officers: [] }, NOW);
-    chain.emit(
-      "collection_opened",
-      {
-        group_id: 1,
-        collection_id: 1,
-        title: "Kit",
-        amount: "1",
-        target: "1",
-        deadline: "1",
-        notice: "1",
-      },
-      NOW,
-    );
+    openCollection(1, 1);
     chain.emit("collection_closed", { collection_id: 1, balance: "40" }, NOW);
-    await catchUp({ database, source: chain, contractId: CONTRACT, startLedger: 0, log });
+    await index();
 
     expect((await get("/groups/1/history")).body).toEqual([
       expect.objectContaining({
@@ -111,10 +118,32 @@ describe("GET /groups/:id/history", () => {
       payoutId: 5,
       address: PAYEE,
       amount: "60000000",
+      by: OFFICER_2,
       at: NOW.toISOString(),
       txHash: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     expect(body[3]).toMatchObject({ payoutId: null, address: MEMBER_1, amount: "50000000" });
+  });
+
+  test("says which officer asked for a payout and who approved it, and nobody else", async () => {
+    const payout = { collection_id: 2, payout_id: 9 };
+    chain.emit("group_created", { group_id: 2, creator: OFFICER_1, token: PAYEE, officers: [] }, NOW);
+    openCollection(2, 2);
+    requestPayout(chain, 9, NOW, { collectionId: 2 });
+    approvePayout(chain, 9, NOW, 2);
+    chain.emit(
+      "payout_executed",
+      { ...payout, approved_by: OFFICER_2, payee: PAYEE, amount: "60000000" },
+      NOW,
+    );
+    await index();
+
+    const { body } = await get("/groups/2/history");
+    expect(body.map(({ type, by }: { type: string; by: string }) => [type, by])).toEqual([
+      ["payout_executed", null],
+      ["payout_approved", OFFICER_2],
+      ["payout_requested", OFFICER_1],
+    ]);
   });
 
   test("continues from the last item of the page before", async () => {

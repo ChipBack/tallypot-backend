@@ -70,7 +70,7 @@ strings in the token's smallest unit.
 | Endpoint | Returns |
 |---|---|
 | `GET /wallets/:address/groups` | `[{ groupId, role }]` |
-| `GET /groups/:id/history` | `[{ id, type, collectionId, payoutId, address, amount, at, txHash }]` |
+| `GET /groups/:id/history` | `[{ id, type, collectionId, payoutId, address, amount, by, at, txHash }]` |
 | `GET /collections/:id/payouts` | `[{ payoutId, status, payee, amount, note, requestedBy, requestedAt, approvedBy, payableAt, expiresAt }]` |
 | `GET /status` | `{ syncedAt, secondsBehind }`, both `null` until the first sync ends |
 
@@ -82,6 +82,8 @@ strings in the token's smallest unit.
   `payout_failed` or `payout_cancelled`.
 - `address` is whoever the money comes from or goes to: the member, or the payee of a payout.
   It is `null` for `collection_closed`, whose `amount` is what was left for the others.
+- `by` is the officer who asked for the payout in `payout_requested`, and the one who
+  approved it in `payout_approved`. It is `null` for every other type.
 - `payoutId`, `approvedBy` and `payableAt` can be `null`. `status` is `pending`, `approved`,
   `executed`, `failed` or `cancelled`. As in the contract, an expired payout keeps its
   status, so compare `expiresAt` with the time.

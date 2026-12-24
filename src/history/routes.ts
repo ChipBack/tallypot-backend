@@ -58,6 +58,10 @@ export function historyRoutes(
            coalesce(events.data->>'member', payouts.payee) AS address,
            coalesce(events.data->>'amount', events.data->>'balance',
              payouts.amount::text) AS amount,
+           CASE events.type
+             WHEN 'payout_requested' THEN events.data->>'requested_by'
+             WHEN 'payout_approved' THEN events.data->>'approved_by'
+           END AS by,
            events.at, events.tx_hash AS "txHash"
          FROM events
          JOIN collections ON collections.id = events.collection_id
