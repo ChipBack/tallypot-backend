@@ -179,7 +179,7 @@ async function deliver(
     const secondsLeft = Math.ceil(
       (delivery.usefulUntil.getTime() - now.getTime()) / 1000,
     );
-    const result = await push.send(subscription, {
+    const { result, answer } = await push.send(subscription, {
       payload: JSON.stringify(buildAlert(kind, payout, { networkPassphrase, now })),
       ttlSeconds: Math.min(secondsLeft, MAX_TTL_SECONDS),
       topic: `payout-${payout.id}`,
@@ -192,11 +192,13 @@ async function deliver(
       return;
     }
     if (result === "retry") {
-      log.warn(`${name} was not accepted by a push service. Trying again soon.`);
+      log.warn(`${name} was not accepted by a push service (${answer}). Trying again soon.`);
       await retryLater(database, delivery, now);
       return;
     }
-    if (result === "refused") log.error(`${name} was refused by a push service`);
+    if (result === "refused") {
+      log.error(`${name} was refused by a push service (${answer})`);
+    }
     await database.query("UPDATE deliveries SET finished_at = $2 WHERE id = $1", [
       id,
       now,
