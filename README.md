@@ -1,5 +1,9 @@
 # ChipBack backend
 
+> **Looking for the whole project?** All of ChipBack's code is together in
+> [ChipBack/chipback](https://github.com/ChipBack/chipback). Start there.
+> This repository has the pull requests and issues for the backend, and the live backend is deployed from it.
+
 The backend for [ChipBack](https://github.com/ChipBack): all-or-nothing group
 collections on Stellar. It pays members' network fees, serves history, alerts
 members' phones when a payout is approved, and sends refunds when a collection misses
