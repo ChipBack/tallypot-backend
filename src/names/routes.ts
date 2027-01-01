@@ -62,6 +62,12 @@ export interface NameOptions {
   policy: PolicyOptions;
 }
 
+interface ProofRequest {
+  ip: string;
+  params: { id: number };
+  body: Proof;
+}
+
 export function nameRoutes(
   app: FastifyInstance,
   { database, network, policy }: NameOptions,
@@ -70,19 +76,31 @@ export function nameRoutes(
   const proofsPerIp = new RateLimiter(PROOFS_PER_IP);
   const joinsPerIp = new RateLimiter(JOINS_PER_IP);
 
-  async function requireOfficer(
-    { ip, params, body }: { ip: string; params: { id: number }; body: Proof },
+  /** Returns what the signer is in the group. Someone outside it has no roles. */
+  async function readRoles(
+    { ip, params, body }: ProofRequest,
     reply: FastifyReply,
-  ): Promise<void> {
+  ): Promise<string[]> {
     limitRequests(proofsPerIp, ip, reply);
     const signer = await readSigner(body, network, policy);
-    const officer = await database.query(
-      `SELECT 1 FROM group_roles
-       WHERE group_id = $1 AND address = $2 AND role = 'officer'`,
+    const rows = await database.query<{ role: string }>(
+      "SELECT role FROM group_roles WHERE group_id = $1 AND address = $2",
       [params.id, signer],
     );
-    if (officer.length === 0) {
+    return rows.map(({ role }) => role);
+  }
+
+  async function requireOfficer(request: ProofRequest, reply: FastifyReply): Promise<void> {
+    const roles = await readRoles(request, reply);
+    if (!roles.includes("officer")) {
       throw new HttpError(403, "NOT_OFFICER", "Only this group's officers can do this");
+    }
+  }
+
+  async function requireInGroup(request: ProofRequest, reply: FastifyReply): Promise<void> {
+    const roles = await readRoles(request, reply);
+    if (roles.length === 0) {
+      throw new HttpError(403, "NOT_IN_GROUP", "Only people in this group can do this");
     }
   }
 
@@ -90,7 +108,7 @@ export function nameRoutes(
     "/groups/:id/invite",
     { schema: { params: idParams, body: proofSchema }, bodyLimit: MAX_BODY_BYTES },
     async (request, reply) => {
-      await requireOfficer(request, reply);
+      await requireInGroup(request, reply);
       return { code: await getInviteCode(database, request.params.id) };
     },
   );
@@ -152,7 +170,7 @@ export function nameRoutes(
   done();
 }
 
-/** Makes the code the first time. After that, every officer gets the same one. */
+/** Makes the code the first time. After that, everyone in the group gets the same one. */
 async function getInviteCode(database: Database, id: number): Promise<string> {
   const [invite] = await database.query<{ code: string }>(
     `INSERT INTO invites (group_id, code) VALUES ($1, $2)

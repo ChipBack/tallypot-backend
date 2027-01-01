@@ -118,17 +118,17 @@ names in testing.
 
 | Endpoint | Send | Returns |
 |---|---|---|
-| `POST /groups/:id/invite` | `{ func, auth }`, a proof that an officer is asking | `{ code }` |
-| `POST /groups/:id/invite/replace` | `{ func, auth }`, the same proof | `{ code }`, a new one. Links with the old code stop working |
+| `POST /groups/:id/invite` | `{ func, auth }`, a proof that an officer or a member is asking | `{ code }` |
+| `POST /groups/:id/invite/replace` | `{ func, auth }`, the same proof, from an officer | `{ code }`, a new one. Links with the old code stop working |
 | `POST /groups/:id/join` | `{ code, address, name }` | `{ address, name }` |
 | `GET /groups/:id/names` | The code in an `X-Invite-Code` header | `[{ address, name }]` |
-| `POST /groups/:id/names/remove` | `{ func, auth, address }`, the same proof and whose name to remove | 204 |
+| `POST /groups/:id/names/remove` | `{ func, auth, address }`, the same proof from an officer, and whose name to remove | 204 |
 
-- **The proof** is a transfer of 0 XLM from the officer's wallet to itself, signed and sent
-  here in the same form as to `/relay`. We only simulate it, so it is never sent to the
-  network and costs nothing
-- Every officer of a group gets the same code. Anyone with it can read the group's names
-  and save one, so share the link only with the group
+- **The proof** is a transfer of 0 XLM from the asking person's wallet to itself, signed and
+  sent here in the same form as to `/relay`. We only simulate it, so it is never sent to
+  the network and costs nothing
+- Every officer and member of a group gets the same code. Anyone with it can read the
+  group's names and save one, so share the link only with the group
 - The first name saved for an address stays, until an officer removes it. `join` returns
   the name that was kept
 - To stop someone who enters a rude name again, replace the code too. That keeps the names
@@ -139,6 +139,7 @@ names in testing.
 | Refused with | Meaning |
 |---|---|
 | 401 `BAD_PROOF` | The signature is missing, wrong or for something else |
+| 403 `NOT_IN_GROUP` | The signer is not an officer or a member of this group, or the indexer has not seen it yet. Only for `/invite` |
 | 403 `NOT_OFFICER` | The signer is not an officer of this group |
 | 403 `BAD_CODE` | The code is wrong, or the group has none yet |
 | 400 `BAD_NAME` | The name is empty, too long or has hidden characters |
