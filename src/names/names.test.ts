@@ -3,9 +3,10 @@ import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildApp } from "../app.ts";
 import { loadConfig } from "../config.ts";
 import { migrate } from "../database/migrate.ts";
-import { claimDatabase } from "../indexer/indexer.ts";
+import { catchUp, claimDatabase } from "../indexer/indexer.ts";
 import { RelayError } from "../relay/errors.ts";
 import type { RelayNetwork } from "../relay/network.ts";
+import { TestChain } from "../testing/chain.ts";
 import { createTestDatabase } from "../testing/database.ts";
 import { signTransfer as prove } from "../testing/transfer.ts";
 import { CONTRACT, MEMBER_1, MEMBER_2 } from "../testing/story.ts";
@@ -14,6 +15,8 @@ import { cleanName } from "./name.ts";
 const officer = Keypair.random();
 const otherOfficer = Keypair.random();
 const member = Keypair.random();
+const stranger = Keypair.random();
+const groupOneMember = Keypair.random();
 
 const database = createTestDatabase();
 const network = {
@@ -63,6 +66,7 @@ beforeEach(async () => {
     [0, otherOfficer, "officer"],
     [0, member, "member"],
     [1, member, "officer"],
+    [1, groupOneMember, "member"],
   ] as const) {
     await database.query("INSERT INTO group_roles (group_id, address, role) VALUES ($1, $2, $3)", [
       group,
@@ -86,16 +90,49 @@ test("someone joins with a code, and an officer sees the name by the address", a
 });
 
 describe("who can get the code", () => {
-  test("every officer gets the same one, and nothing is sent", async () => {
-    expect(await invite(otherOfficer)).toBe(await invite(officer));
+  const notInGroup = { status: 403, body: { code: "NOT_IN_GROUP" } };
+
+  test("officers and members get the same one, and nothing is sent", async () => {
+    const code = await invite(member);
+    expect(code).toMatch(/^[\w-]{22}$/);
+    expect(await invite(officer)).toBe(code);
+    expect(await invite(otherOfficer)).toBe(code);
     expect(network.submit).not.toHaveBeenCalled();
   });
 
-  test("a member cannot, nor an officer of another group", async () => {
-    expect(await post("/groups/0/invite", await prove(member))).toMatchObject({
-      status: 403,
-      body: { code: "NOT_OFFICER" },
-    });
+  test.each([
+    ["a stranger", stranger, 0],
+    ["an officer of another group", officer, 1],
+    ["a member of another group", groupOneMember, 0],
+    ["anyone, for a group we have not seen", officer, 7],
+  ])("%s cannot", async (_who, signer, group) => {
+    expect(await post(`/groups/${group}/invite`, await prove(signer))).toMatchObject(notInGroup);
+  });
+
+  test("a replaced officer cannot, unless they are also a member", async () => {
+    const chain = new TestChain();
+    const [old, oldAndMember, next] = [Keypair.random(), Keypair.random(), Keypair.random()];
+    const officers = [old.publicKey(), oldAndMember.publicKey()];
+    chain.emit("group_created", { group_id: 2, creator: MEMBER_1, token: CONTRACT, officers });
+    chain.emit("member_added", { group_id: 2, member: oldAndMember.publicKey() });
+    const index = () =>
+      catchUp({
+        database,
+        source: chain,
+        contractId: CONTRACT,
+        startLedger: 0,
+        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      });
+    await index();
+    const code = await invite(old, 2);
+    expect(code).toMatch(/^[\w-]{22}$/);
+
+    for (const address of officers) {
+      chain.emit("officer_changed", { group_id: 2, old: address, new: next.publicKey() });
+    }
+    await index();
+    expect(await post("/groups/2/invite", await prove(old))).toMatchObject(notInGroup);
+    expect(await invite(oldAndMember, 2)).toBe(code);
   });
 
   test("the network must accept the signature", async () => {
@@ -144,6 +181,7 @@ describe("fixing a leak or a name", () => {
     expect((await getNames(old)).status).toBe(403);
     expect((await join(old, MEMBER_2, "Ben")).status).toBe(403);
     expect(await invite()).toBe(body.code);
+    expect(await invite(member)).toBe(body.code);
     expect((await getNames(body.code)).body).toEqual([{ address: MEMBER_1, name: "Ada" }]);
   });
 
